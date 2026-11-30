@@ -12,6 +12,7 @@ from ...domain.recommender import OutfitPreferences
 from ...domain.weather import HourlyWeather, Location, WeatherSummary, describe_code
 from ...ports.weather import Geocoder, WeatherServiceError
 from .schemas import LocationIn, OutfitRequestIn
+from .wardrobe_api import _item, get_owner
 
 router = APIRouter(prefix="/api")
 
@@ -22,6 +23,36 @@ def get_use_case(request: Request) -> RecommendOutfit:
 
 def get_geocoder(request: Request) -> Geocoder:
     return request.app.state.geocoder
+
+
+def get_wardrobe_outfit(request: Request):
+    return request.app.state.wardrobe_outfit
+
+
+@router.post("/outfit/wardrobe")
+async def outfit_from_wardrobe(body: OutfitRequestIn, request: Request,
+                               owner: str = Depends(get_owner),
+                               service=Depends(get_wardrobe_outfit)):
+    """El outfit del día con TUS prendas (IA si está activada; si no, reglas)."""
+    try:
+        prefs = OutfitPreferences(occasion=body.occasion, mood=body.mood, color=body.color, fit=body.fit)
+        plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour)
+        _, picked = await service.execute(
+            owner, _to_location(body.origin), plan, prefs,
+            _to_location(body.destination) if body.destination else None,
+            (body.plan_text or "").strip() or None)
+    except (ValueError, InvalidRequest) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except WeatherServiceError as exc:
+        raise HTTPException(502, "El servicio del tiempo no responde, inténtalo en un momento") from exc
+    if picked is None:
+        return {"wardrobe_outfit": None}
+    return {"wardrobe_outfit": {
+        "source": picked.source, "model": picked.model, "headline": picked.headline,
+        "items": [{"slot": p.slot, "slot_label": SLOTS[p.slot], "why": p.why, "item": _item(p.item)} for p in picked.items],
+        "missing": [{"slot": m.slot, "slot_label": SLOTS[m.slot], "suggestion": m.suggestion} for m in picked.missing],
+        "tips": picked.tips, "notice": picked.notice,
+    }}
 
 
 @router.get("/health")

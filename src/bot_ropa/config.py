@@ -19,6 +19,13 @@ class Settings(BaseSettings):
     photos_dir: str = "data/photos"
     secure_cookies: bool = False  # True en producción (HTTPS)
 
+    # IA (opcional). none: solo reglas · ollama: gratis en tu PC · anthropic: Claude por API (de pago)
+    llm_provider: Literal["none", "ollama", "anthropic"] = "none"
+    ollama_url: str = "http://localhost:11434"
+    ollama_model: str = "qwen2.5:14b"
+    anthropic_model: str = "claude-haiku-5-5"
+    ai_daily_limit: int = 40  # recomendaciones con IA por usuario y día
+
 
 @lru_cache
 def get_settings() -> Settings:

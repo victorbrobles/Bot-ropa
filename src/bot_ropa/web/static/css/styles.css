@@ -747,3 +747,24 @@ input[type="range"] { width: 100%; accent-color: var(--primary); height: 28px; }
 @media (min-width: 860px) {
   .of-best { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 }
+
+/* ============================== Con tu ropa ============================== */
+.mine-card { display: grid; gap: 14px; border: 2px solid color-mix(in srgb, var(--primary) 45%, var(--border)); }
+.mine-card.empty, .mine-card.loading { display: flex; gap: 14px; align-items: center; border-style: dashed; }
+.mine-card.empty .big { font-size: 2.2rem; }
+.mine-card.empty .btn { margin-top: 8px; }
+.mine-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.mine-head h2 { font-size: 1.35rem; line-height: 1.25; }
+.src-badge.ai { background: linear-gradient(120deg, #f3e8ff, #ffe4d6); color: #7d3fc7; }
+.mine-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mine-item { display: grid; grid-template-columns: auto 1fr; gap: 14px; align-items: center; padding: 10px; border-radius: 18px; background: var(--surface-2); }
+.mine-item strong { display: block; }
+.mine-photo { display: grid; place-items: center; width: 68px; height: 84px; border-radius: 14px; overflow: hidden; font-size: 1.8rem;
+  background: color-mix(in srgb, var(--c) 30%, var(--surface)); }
+.mine-photo img { width: 100%; height: 100%; object-fit: cover; }
+.mine-missing ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 0.92rem; }
+.generic-wrap > summary { cursor: pointer; font-weight: 600; padding: 10px 4px; color: var(--muted); }
+.outfit-card.secondary { margin-top: 8px; }
+.plan-input input { width: 100%; min-height: 48px; padding: 10px 14px; border-radius: 14px; border: 1.5px solid var(--border); background: var(--surface-2); font-size: 1rem; }
+.plan-input input:focus { outline: none; border-color: var(--sky); background: var(--surface); }
+@media (min-width: 720px) { .mine-items { grid-template-columns: 1fr 1fr; } }

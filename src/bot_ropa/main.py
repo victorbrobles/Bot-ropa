@@ -21,6 +21,7 @@ from .application.explore import ExploreService
 from .application.outfits import OutfitsService
 from .application.wardrobe import WardrobeService
 from .application.recommend_outfit import RecommendOutfit
+from .application.wardrobe_outfit import WardrobeOutfitService
 from .config import Settings, get_settings
 
 STATIC_DIR = Path(__file__).parent / "web" / "static"
@@ -28,7 +29,7 @@ STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 def create_app(settings: Settings | None = None, provider=None, geocoder=None,
                attribution: str | None = None, product_reader=None, wardrobe_repo=None,
-               photo_storage=None, profile_repo=None, outfit_repo=None) -> FastAPI:
+               photo_storage=None, profile_repo=None, outfit_repo=None, llm=None) -> FastAPI:
     settings = settings or get_settings()
     client = None
     if provider is None:
@@ -65,8 +66,11 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
         photo_storage,
         daily_link_limit=settings.link_reads_daily_limit,
     )
-    app.state.explore = ExploreService(
-        profile_repo or SqliteProfileRepository(settings.database_path), wardrobe_repo)
+    profile_repo = profile_repo or SqliteProfileRepository(settings.database_path)
+    app.state.explore = ExploreService(profile_repo, wardrobe_repo)
+    llm = llm if llm is not None else _make_llm(settings)
+    app.state.wardrobe_outfit = WardrobeOutfitService(
+        app.state.recommend_outfit, wardrobe_repo, profile_repo, llm or None, daily_limit=settings.ai_daily_limit)
     app.state.outfits = OutfitsService(
         outfit_repo or SqliteOutfitRepository(settings.database_path), photo_storage, wardrobe_repo)
     app.state.secure_cookies = settings.secure_cookies
@@ -76,6 +80,16 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.include_router(outfits_api.router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="web")
     return app
+
+
+def _make_llm(settings: Settings):
+    if settings.llm_provider == "ollama":
+        from .adapters.llm.ollama import OllamaClient
+        return OllamaClient(settings.ollama_model, settings.ollama_url)
+    if settings.llm_provider == "anthropic":
+        from .adapters.llm.anthropic_llm import AnthropicClient
+        return AnthropicClient(settings.anthropic_model)
+    return False  # sin IA
 
 
 app = create_app()

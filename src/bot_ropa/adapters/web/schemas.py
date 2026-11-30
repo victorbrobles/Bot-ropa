@@ -23,3 +23,4 @@ class OutfitRequestIn(BaseModel):
     mood: str | None = None
     color: str | None = None
     fit: str = "cualquiera"
+    plan_text: str | None = Field(None, max_length=300)  # "cena con amigos y luego cine"

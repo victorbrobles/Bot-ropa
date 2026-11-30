@@ -113,6 +113,27 @@ Cuando describes tu plan, `domain/text_search.py` lo compara con tus outfits:
 
 Para añadir sinónimos, amplía `CONCEPTS` en `text_search.py`.
 
+## IA: "¿Qué me pongo?" con tu propia ropa
+
+La app funciona sin IA (con reglas). Con IA, elige entre **tus prendas** teniendo en cuenta tu plan
+(escrito con tus palabras), tu ánimo, tu estilo y el tiempo, y lo explica.
+
+- **Las reglas** deciden qué partes del cuerpo hay que cubrir y con cuánto abrigo, y preseleccionan las
+  prendas candidatas (`domain/wardrobe_picker.py`).
+- **La IA** elige entre esas candidatas y explica por qué.
+- **Las reglas validan la respuesta**: solo prendas que existen, una por parte del cuerpo, y completan lo
+  que falte. Si la IA no responde, eligen las reglas.
+
+Proveedores (`LLM_PROVIDER` en `.env`):
+
+| Valor | Para qué | Coste |
+|---|---|---|
+| `ollama` | Desarrollo: modelos abiertos en tu PC ([Ollama](https://ollama.com)), p. ej. `ollama pull qwen2.5:14b` | Gratis |
+| `anthropic` | Producción: Claude Haiku 5.5 por defecto (`ANTHROPIC_API_KEY`) | ~0,001 $ por consulta (orientativo) |
+| `none` | Solo reglas | Gratis |
+
+Cada usuario tiene un límite diario de consultas con IA (`AI_DAILY_LIMIT`).
+
 ## Tests
 
 ```bash
