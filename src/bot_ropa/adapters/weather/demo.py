@@ -83,3 +83,11 @@ class DemoWeatherProvider:
 def _normalize(text: str) -> str:
     table = str.maketrans("áéíóúüñ", "aeiouun")
     return text.lower().translate(table).strip()
+
+
+class DemoReverseGeocoder:
+    """La ciudad de demostración más cercana (sin red)."""
+
+    async def reverse(self, latitude: float, longitude: float):
+        city = min(_CITIES, key=lambda c: (c.latitude - latitude) ** 2 + (c.longitude - longitude) ** 2)
+        return city if abs(city.latitude - latitude) < 1 and abs(city.longitude - longitude) < 1 else None

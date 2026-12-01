@@ -29,7 +29,8 @@ async def catalog():
         "styles": [{"id": s.id, "label": s.label, "emoji": s.emoji, "description": s.description,
                     "palette": [COLORS[c].hex for c in s.palette]} for s in STYLES.values()],
         "brands": [_brand(b) for b in BRANDS.values()],
-        "icons": [{"id": i.id, "name": i.name, "styles": list(i.styles)} for i in ICONS.values()],
+        "icons": [{"id": i.id, "name": i.name, "styles": list(i.styles), "kind": i.kind, "spanish": i.spanish}
+                  for i in ICONS.values()],
         "prices": [{"id": k, "label": v} for k, v in PRICE_LABELS.items()],
     }
 
@@ -149,6 +150,24 @@ class AIArticlesIn(BaseModel):
     pieces: list[PieceIn] = Field(default_factory=list, max_length=6)
     style: str | None = None
     refresh: bool = False
+
+
+class EnrichIn(BaseModel):
+    kind: str = Field(pattern="^(brand|icon)$")
+    name: str = Field(min_length=2, max_length=60)
+
+
+@router.post("/enrich")
+async def enrich(body: EnrichIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    """Investiga una marca o persona añadida a mano (Wikipedia + IA) para saber su estilo."""
+    try:
+        e = await ai.enrich(owner, body.kind, body.name)
+    except InvalidProfile as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"kind": e.kind, "name": e.name, "found": e.found, "description": e.description,
+            "styles": [{"id": s, "label": STYLES[s].label} for s in e.styles],
+            "price": e.price, "price_label": PRICE_LABELS.get(e.price) if e.price else None,
+            "sustainable": e.sustainable, "source": e.source, "catalog_id": e.catalog_id, "wiki_url": e.wiki_url}
 
 
 @router.get("/ai/status")

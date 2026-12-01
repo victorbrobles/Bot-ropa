@@ -61,5 +61,5 @@ class WardrobeOutfitService:
         return {
             "estilos": [STYLES[s].label for s in p.styles],
             "referentes": [ICONS[i].name for i in p.icons] + [c.name for c in p.custom_icons],
-            "marcas_favoritas": [BRANDS[b].name for b in p.brands] + list(p.custom_brands),
+            "marcas_favoritas": [BRANDS[b].name for b in p.brands] + [c.name for c in p.custom_brands],
         }

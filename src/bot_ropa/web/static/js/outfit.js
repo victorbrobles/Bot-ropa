@@ -131,6 +131,7 @@ export const outfitView = {
           longitude: round(pos.coords.longitude),
           source: "gps",
         });
+        this.nameOrigin();
       },
       (err) => {
         this.geo = err.code === err.PERMISSION_DENIED ? "denied" : "error";
@@ -140,6 +141,18 @@ export const outfitView = {
       },
       { timeout: 12000, maximumAge: 10 * 60 * 1000, enableHighAccuracy: false },
     );
+  },
+
+  /** Pone nombre a la ubicación del GPS ("Madrid") sin volver a pedir el tiempo. */
+  async nameOrigin() {
+    const o = this.origin;
+    try {
+      const res = await api(`/reverse?lat=${o.latitude}&lon=${o.longitude}`);
+      if (!res.location || this.origin !== o) return;
+      Object.assign(o, { name: res.location.name, region: res.location.region, country: res.location.country,
+        attribution: res.attribution });
+      this.renderLocation();
+    } catch { /* si falla, se queda «Tu ubicación actual» */ }
   },
 
   setOrigin(loc) {
@@ -200,12 +213,13 @@ export const outfitView = {
 
     const o = this.origin;
     const sub = o.source === "gps"
-      ? "Detectada automáticamente"
+      ? ["Detectada automáticamente", [o.region, o.country].filter(Boolean).join(", ")].filter(Boolean).join(" · ")
       : [o.region, o.country].filter(Boolean).join(", ") || "Zona elegida por ti";
     card.append(h("div", { class: "loc-row" },
       h("div", { class: "loc-current" },
         h("span", { class: "loc-pin", "aria-hidden": "true" }, o.source === "gps" ? "📍" : "🏙️"),
-        h("div", {}, h("div", { class: "loc-name" }, o.name), h("div", { class: "loc-sub" }, sub))),
+        h("div", {}, h("div", { class: "loc-name" }, o.name), h("div", { class: "loc-sub" }, sub),
+          o.attribution ? h("div", { class: "loc-attr" }, o.attribution) : null)),
       h("div", { class: "loc-actions" },
         o.source !== "gps" && this.geo === "granted"
           ? h("button", { type: "button", class: "link-btn", onclick: () => this.locate() }, "Volver a mi ubicación")

@@ -97,7 +97,8 @@ el acceso al armario. Cuando haya cuentas de usuario se asociará a la cuenta.
   si te interesa, en Vinted. No se extraen datos de las tiendas. En el futuro estos enlaces podrían ser
   de afiliado.
 
-Los datos de estilos, marcas y referentes están en `domain/style_catalog.py` y son orientativos.
+Los datos de estilos, ~120 marcas y ~75 referentes (influencers españoles e internacionales, famosos e iconos)
+están en `domain/style_catalog.py` y son orientativos.
 
 ## Mis outfits: cómo elige qué ponerte (sin coste)
 
@@ -143,8 +144,18 @@ funciones con IA.
   en el catálogo se marcan como «sugerida por la IA» y se enlazan con una búsqueda, nunca con una URL inventada.
 - **Tendencias del mes:** se generan una vez al mes y se comparten entre todos los usuarios.
 - **Mi estilo** tiene un campo de inspiraciones en texto libre que la IA tiene en cuenta.
+- **Marcas y personas añadidas a mano:** se buscan en Wikipedia (gratis) y la IA las clasifica: qué son,
+  estilos, precio y si son sostenibles. Sin IA, se clasifican por palabras clave. A partir de ahí cuentan
+  para tu afinidad de estilo, las marcas recomendadas («Si te gusta…»), los enlaces de compra y las
+  instrucciones que recibe la IA. Los resultados se comparten en caché 90 días.
 - Las respuestas se guardan en caché (tabla `ai_cache`) para no repetir consultas. Sin IA, se muestran
   recomendaciones por reglas.
+
+## Nombre de tu ubicación
+
+Cuando el navegador da tu ubicación, la app muestra el nombre de la zona («Madrid») gracias a Nominatim de
+OpenStreetMap (gratis; atribución «© OpenStreetMap contributors»). Para respetar su política de uso, guarda
+el nombre por zona (~1 km) y hace como mucho una petición por segundo.
 
 ## Tests
 

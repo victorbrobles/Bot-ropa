@@ -76,6 +76,15 @@ async def options():
     }
 
 
+@router.get("/reverse")
+async def reverse_location(lat: float = Query(..., ge=-90, le=90), lon: float = Query(..., ge=-180, le=180),
+                           request: Request = None):
+    """Nombre de la zona para la ubicación del navegador ("Madrid, Comunidad de Madrid")."""
+    place = await request.app.state.reverse_geocoder.reverse(lat, lon)
+    return {"location": _location(place) if place else None,
+            "attribution": request.app.state.reverse_attribution if place else None}
+
+
 @router.get("/locations")
 async def search_locations(q: str = Query(..., min_length=2, max_length=80),
                            geocoder: Geocoder = Depends(get_geocoder)):

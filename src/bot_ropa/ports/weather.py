@@ -19,5 +19,11 @@ class Geocoder(Protocol):
         ...
 
 
+class ReverseGeocoder(Protocol):
+    async def reverse(self, latitude: float, longitude: float) -> Location | None:
+        """Nombre del lugar para unas coordenadas (None si no se sabe)."""
+        ...
+
+
 class WeatherServiceError(RuntimeError):
     """El proveedor del tiempo no ha podido responder."""

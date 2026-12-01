@@ -99,9 +99,11 @@ def profile_context(profile: StyleProfile, wardrobe: list[WardrobeItem]) -> dict
     return {
         "estilos_favoritos": [STYLES[s].label for s in profile.styles],
         "afinidad_calculada": [STYLES[s].label for s, _ in style_affinity(profile, wardrobe)[:3]],
-        "marcas_favoritas": [BRANDS[b].name for b in profile.brands] + list(profile.custom_brands),
+        "marcas_favoritas": [BRANDS[b].name for b in profile.brands]
+                            + [f"{c.name}: {c.description}" if c.description else c.name for c in profile.custom_brands],
         "referentes": [f"{ICONS[i].name} ({', '.join(STYLES[s].label for s in ICONS[i].styles)})" for i in profile.icons]
-                      + [c.name for c in profile.custom_icons],
+                      + [f"{c.name} ({c.description or ', '.join(STYLES[s].label for s in c.styles)})"
+                         for c in profile.custom_icons],
         "inspiraciones": profile.inspiration or None,
         "presupuesto": [PRICE_LABELS[b] for b in profile.budget] or "cualquiera",
         "prefiere_sostenible": profile.sustainable,
@@ -113,7 +115,7 @@ def profile_context(profile: StyleProfile, wardrobe: list[WardrobeItem]) -> dict
             "colores_frecuentes": [c for c, _ in sorted(colors.items(), key=lambda kv: -kv[1])[:5]],
             "marcas": sorted({i.details.brand for i in wardrobe if i.details.brand})[:15],
         },
-        "ya_conoce": sorted({BRANDS[b].name for b in profile.brands} | set(profile.custom_brands)
+        "ya_conoce": sorted({BRANDS[b].name for b in profile.brands} | {c.name for c in profile.custom_brands}
                             | {b.name for b in owned} | {i.details.brand for i in wardrobe if i.details.brand}),
     }
 

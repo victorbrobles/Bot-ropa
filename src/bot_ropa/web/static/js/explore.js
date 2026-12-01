@@ -242,7 +242,7 @@ export const exploreView = {
   },
 
   aiBrandCard(b) {
-    const fav = b.in_catalog ? this.profile.brands.includes(b.id) : this.profile.custom_brands.includes(b.name);
+    const fav = b.in_catalog ? this.profile.brands.includes(b.id) : this.profile.custom_brands.some((c) => c.name === b.name);
     return h("article", { class: "card brand-card" },
       h("div", { class: "brand-head" },
         h("span", { class: "brand-logo", "aria-hidden": "true" }, b.name.replace(/[^A-Za-z0-9&]/g, "").slice(0, 2).toUpperCase()),
@@ -256,7 +256,8 @@ export const exploreView = {
         h("button", { type: "button", class: "btn btn-small " + (fav ? "btn-ghost" : "btn-primary"), onclick: async () => {
           const p = structuredClone(this.profile);
           if (b.in_catalog) p.brands = fav ? p.brands.filter((x) => x !== b.id) : [...p.brands, b.id];
-          else p.custom_brands = fav ? p.custom_brands.filter((x) => x !== b.name) : [...p.custom_brands, b.name];
+          else p.custom_brands = fav ? p.custom_brands.filter((x) => x.name !== b.name)
+            : [...p.custom_brands, { name: b.name, styles: b.styles.map((x) => x.id), description: b.why, source: "ia" }];
           await this.saveProfile(p, { quiet: true });
           toast(fav ? "Quitada de tus marcas" : "Añadida a tus marcas");
         } }, fav ? "♥ En tus marcas" : "♡ Me gusta")));
@@ -489,45 +490,136 @@ export const exploreView = {
       return btn;
     }));
 
-    // Marcas: buscador + chips
+    const styleLabel = (id) => c.styles.find((x) => x.id === id)?.label || id;
+    const SOURCE_LABELS = { wikipedia: "📖 Wikipedia", ia: "✨ Según la IA (compruébalo)", "wikipedia+ia": "📖 Wikipedia + ✨ IA",
+      palabras_clave: "📖 Wikipedia", usuario: "✍️ Lo has indicado tú" };
+
+    /** Tarjeta de algo añadido a mano: lo que hemos averiguado y estilos editables. */
+    const customCard = (entry, list, rerender, kind) => {
+      const addStyle = h("select", { "aria-label": "Añadir estilo" }, h("option", { value: "" }, "＋ estilo"),
+        c.styles.filter((s) => !entry.styles.includes(s.id)).map((s) => h("option", { value: s.id }, s.label)));
+      addStyle.addEventListener("change", () => {
+        if (addStyle.value) { entry.styles = [...entry.styles, addStyle.value].slice(0, 4); entry.source = entry.source === "usuario" ? "usuario" : entry.source; rerender(); }
+      });
+      return h("div", { class: `custom-card ${entry.loading ? "updating" : ""}` },
+        h("div", { class: "row-between" },
+          h("strong", {}, entry.name,
+            kind === "brand" && entry.price ? h("span", { class: "muted small" }, ` · ${"€".repeat(entry.price)}`) : null,
+            entry.sustainable ? h("span", { class: "muted small" }, " · 🌱") : null),
+          h("button", { type: "button", class: "chip-x", "aria-label": `Quitar ${entry.name}`,
+            onclick: () => { list.splice(list.indexOf(entry), 1); rerender(); } }, "✕")),
+        entry.loading
+          ? h("p", { class: "muted small" }, h("span", { class: "spinner tiny", "aria-hidden": "true" }), " Buscando información…")
+          : h("p", { class: "small" }, entry.description || (kind === "brand"
+            ? "No hemos encontrado información de esta marca. Elige tú sus estilos para que la tengamos en cuenta."
+            : "No hemos encontrado información de esta persona. Elige tú su estilo.")),
+        entry.loading ? null : h("div", { class: "chips" },
+          entry.styles.map((sid) => h("span", { class: "chip static small-chip" }, styleLabel(sid),
+            h("button", { type: "button", class: "chip-x", "aria-label": `Quitar estilo ${styleLabel(sid)}`,
+              onclick: () => { entry.styles = entry.styles.filter((x) => x !== sid); rerender(); } }, "✕"))),
+          entry.styles.length < 4 ? addStyle : null),
+        entry.loading ? null : h("p", { class: "muted tiny-text" }, SOURCE_LABELS[entry.source] || "",
+          entry.wiki_url ? h("a", { href: entry.wiki_url, target: "_blank", rel: "noopener noreferrer" }, " · ver ↗") : null));
+    };
+
+    /** Añadir a mano: se investiga (Wikipedia + IA) y se actualiza al llegar la respuesta. */
+    const addCustom = async (kind, name, list, rerender, extraStyle) => {
+      name = name.trim();
+      if (name.length < 2) return;
+      if (list.some((x) => x.name.toLowerCase() === name.toLowerCase())) return toast("Ya está en tu lista");
+      const entry = { name, styles: extraStyle ? [extraStyle] : [], description: "", source: "usuario", loading: true };
+      list.push(entry);
+      rerender();
+      try {
+        const info = await api("/explore/enrich", { method: "POST", body: JSON.stringify({ kind, name }) });
+        if (info.catalog_id) {
+          list.splice(list.indexOf(entry), 1);
+          const target = kind === "brand" ? draft.brands : draft.icons;
+          if (!target.includes(info.catalog_id)) target.push(info.catalog_id);
+          toast(`«${info.name}» ya estaba en la lista: la hemos marcado`);
+        } else {
+          Object.assign(entry, {
+            name: info.name, description: info.description, source: info.found ? info.source : "usuario",
+            styles: [...new Set([...entry.styles, ...info.styles.map((s) => s.id)])].slice(0, 4),
+            price: info.price, sustainable: info.sustainable, wiki_url: info.wiki_url,
+          });
+        }
+      } catch (err) {
+        toast(err.message);
+      }
+      delete entry.loading;
+      rerender();
+    };
+
+    // Marcas: buscador + chips plegables
+    const SHOWN = 30;
+    let brandsOpen = false;
     const brandList = c.brands.filter((b) => b.kind === "marca");
     const brandChips = h("div", { class: "chips" });
-    const search = h("input", { type: "search", placeholder: "Buscar marca…", "aria-label": "Buscar marca" });
+    const brandMore = h("button", { type: "button", class: "link-btn" });
+    const customBrands = h("div", { class: "custom-list" });
+    const search = h("input", { type: "search", placeholder: `Buscar entre ${brandList.length} marcas…`, "aria-label": "Buscar marca" });
     const renderBrands = () => {
       const q = search.value.trim().toLowerCase();
-      brandChips.replaceChildren(...brandList
-        .filter((b) => !q || b.name.toLowerCase().includes(q))
-        .sort((a, b) => draft.brands.includes(b.id) - draft.brands.includes(a.id))
-        .map((b) => {
-          const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(draft.brands.includes(b.id)) }, b.name);
-          btn.addEventListener("click", () => toggle(draft.brands, b.id, btn));
-          return btn;
-        }),
-        ...draft.custom_brands.map((name) => h("span", { class: "chip static", "aria-pressed": "true" }, name,
-          h("button", { type: "button", class: "chip-x", "aria-label": `Quitar ${name}`,
-            onclick: () => { draft.custom_brands = draft.custom_brands.filter((n) => n !== name); renderBrands(); } }, "✕"))));
+      const matching = brandList.filter((b) => !q || b.name.toLowerCase().includes(q))
+        .sort((a, b) => draft.brands.includes(b.id) - draft.brands.includes(a.id));
+      const visible = q || brandsOpen ? matching : matching.slice(0, Math.max(SHOWN, draft.brands.length));
+      brandChips.replaceChildren(...visible.map((b) => {
+        const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(draft.brands.includes(b.id)),
+          title: `${b.price_label} · ${b.styles.map((x) => x.label).join(", ")}` }, b.name);
+        btn.addEventListener("click", () => toggle(draft.brands, b.id, btn));
+        return btn;
+      }));
+      brandMore.hidden = Boolean(q) || matching.length <= SHOWN;
+      brandMore.textContent = brandsOpen ? "Ver menos" : `Ver todas (${matching.length})`;
+      customBrands.replaceChildren(...draft.custom_brands.map((cb) => customCard(cb, draft.custom_brands, renderBrands, "brand")));
     };
+    brandMore.addEventListener("click", () => { brandsOpen = !brandsOpen; renderBrands(); });
     search.addEventListener("input", renderBrands);
-    const customBrand = h("input", { type: "text", placeholder: "¿No está? Escríbela", "aria-label": "Otra marca" });
+    const customBrand = h("input", { type: "text", placeholder: "¿No está? Escríbela y la buscamos", "aria-label": "Otra marca" });
+    const addBrand = () => { addCustom("brand", customBrand.value, draft.custom_brands, renderBrands); customBrand.value = ""; };
+    customBrand.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addBrand(); } });
     renderBrands();
 
-    // Referentes
+    // Referentes: filtros + buscador + chips plegables
+    const ICON_FILTERS = [["todos", "Todos"], ["influencer", "Influencers"], ["famoso", "Famosos"], ["icono", "Iconos"], ["es", "🇪🇸 De España"]];
+    let iconFilter = "todos";
+    let iconsOpen = false;
     const iconChips = h("div", { class: "chips" });
-    const renderIcons = () => iconChips.replaceChildren(
-      ...c.icons.map((i) => {
+    const iconMore = h("button", { type: "button", class: "link-btn" });
+    const customIcons = h("div", { class: "custom-list" });
+    const iconSearch = h("input", { type: "search", placeholder: `Buscar entre ${c.icons.length} referentes…`, "aria-label": "Buscar referente" });
+    const iconTabs = h("div", { class: "segmented small-seg", role: "radiogroup", "aria-label": "Tipo de referente" });
+    const renderIcons = () => {
+      const q = iconSearch.value.trim().toLowerCase();
+      iconTabs.replaceChildren(...ICON_FILTERS.map(([id, label]) => h("button", { type: "button", role: "radio",
+        "aria-checked": String(iconFilter === id), onclick: () => { iconFilter = id; renderIcons(); } }, label)));
+      const matching = c.icons.filter((i) => (!q || i.name.toLowerCase().includes(q))
+        && (iconFilter === "todos" || (iconFilter === "es" ? i.spanish : i.kind === iconFilter)))
+        .sort((a, b) => draft.icons.includes(b.id) - draft.icons.includes(a.id));
+      const visible = q || iconsOpen ? matching : matching.slice(0, Math.max(SHOWN, draft.icons.length));
+      iconChips.replaceChildren(...visible.map((i) => {
         const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(draft.icons.includes(i.id)),
-          title: i.styles.map((s) => c.styles.find((x) => x.id === s).label).join(" · ") }, i.name);
+          title: i.styles.map(styleLabel).join(" · ") }, i.spanish ? "🇪🇸 " : "", i.name);
         btn.addEventListener("click", () => toggle(draft.icons, i.id, btn));
         return btn;
-      }),
-      ...draft.custom_icons.map((ci) => h("span", { class: "chip static", "aria-pressed": "true" }, ci.name,
-        h("span", { class: "muted small" }, ci.styles.length ? ` · ${ci.styles.map((s) => c.styles.find((x) => x.id === s).label).join(", ")}` : ""),
-        h("button", { type: "button", class: "chip-x", "aria-label": `Quitar ${ci.name}`,
-          onclick: () => { draft.custom_icons = draft.custom_icons.filter((x) => x !== ci); renderIcons(); } }, "✕"))));
+      }));
+      iconMore.hidden = Boolean(q) || matching.length <= SHOWN;
+      iconMore.textContent = iconsOpen ? "Ver menos" : `Ver todos (${matching.length})`;
+      customIcons.replaceChildren(...draft.custom_icons.map((ci) => customCard(ci, draft.custom_icons, renderIcons, "icon")));
+    };
+    iconMore.addEventListener("click", () => { iconsOpen = !iconsOpen; renderIcons(); });
+    iconSearch.addEventListener("input", renderIcons);
     renderIcons();
-    const iconName = h("input", { type: "text", placeholder: "Otra persona (nombre)", "aria-label": "Nombre del referente" });
-    const iconStyle = h("select", { "aria-label": "Su estilo" }, h("option", { value: "" }, "Su estilo…"),
+    const iconName = h("input", { type: "text", placeholder: "Otra persona: escríbela y la buscamos", "aria-label": "Nombre del referente" });
+    const iconStyle = h("select", { "aria-label": "Su estilo (opcional)" }, h("option", { value: "" }, "Su estilo (opcional)…"),
       c.styles.map((s) => h("option", { value: s.id }, s.label)));
+    const addIcon = () => {
+      addCustom("icon", iconName.value, draft.custom_icons, renderIcons, iconStyle.value || null);
+      iconName.value = "";
+      iconStyle.value = "";
+    };
+    iconName.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addIcon(); } });
 
     const multi = (values, items) => h("div", { class: "chips" }, items.map((it) => {
       const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(values.includes(it.id)) }, it.label);
@@ -559,31 +651,25 @@ export const exploreView = {
       h("section", { class: "card ex-card" },
         h("h2", {}, "¿Qué estilos te gustan?"), h("p", { class: "muted small" }, "Elige todos los que quieras."), styleCards),
       h("section", { class: "card ex-card" },
-        h("h2", {}, "Tus marcas favoritas"), search, brandChips,
-        h("div", { class: "inline-add" }, customBrand, h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: () => {
-          const name = customBrand.value.trim();
-          if (name && !draft.custom_brands.includes(name)) draft.custom_brands.push(name);
-          customBrand.value = "";
-          renderBrands();
-        } }, "Añadir"))),
+        h("h2", {}, "Tus marcas favoritas"), search, brandChips, brandMore,
+        h("div", { class: "inline-add" }, customBrand, h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: addBrand }, "Añadir")),
+        customBrands),
       h("section", { class: "card ex-card" },
         h("h2", {}, "Referentes de estilo"),
-        h("p", { class: "muted small" }, "Personas cuyo estilo te inspira. Si no está quien buscas, añádelo y dinos su estilo."),
-        iconChips,
-        h("div", { class: "inline-add" }, iconName, iconStyle, h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: () => {
-          const name = iconName.value.trim();
-          if (!name) return;
-          draft.custom_icons.push({ name, styles: iconStyle.value ? [iconStyle.value] : [] });
-          iconName.value = "";
-          renderIcons();
-        } }, "Añadir"))),
+        h("p", { class: "muted small" }, "Influencers, famosos e iconos cuyo estilo te inspira. Si no está quien buscas, añádelo: buscaremos quién es y su estilo."),
+        iconTabs, iconSearch, iconChips, iconMore,
+        h("div", { class: "inline-add" }, iconName, iconStyle, h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: addIcon }, "Añadir")),
+        customIcons),
       h("section", { class: "card ex-card" },
         h("h2", {}, "Preferencias"),
         h("fieldset", { class: "field" }, h("legend", {}, "Presupuesto"), multi(draft.budget, c.prices)),
         h("fieldset", { class: "field" }, h("legend", {}, "Tipo de prendas"), fitSeg),
         h("div", { class: "checks-row" }, check("sustainable", "🌱 Prefiero marcas sostenibles"), check("secondhand", "♻️ Me interesa la segunda mano"))),
       h("div", { class: "sticky-save" },
-        h("button", { type: "button", class: "btn btn-primary btn-block", onclick: () => this.saveProfile(draft) }, "Guardar mi estilo")));
+        h("button", { type: "button", class: "btn btn-primary btn-block", onclick: () => {
+          if ([...draft.custom_brands, ...draft.custom_icons].some((x) => x.loading)) return toast("Espera un momento: estamos buscando información");
+          this.saveProfile(draft);
+        } }, "Guardar mi estilo")));
   },
 
   async saveProfile(profile, { quiet = false } = {}) {

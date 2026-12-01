@@ -9,6 +9,11 @@ from dataclasses import dataclass, field
 from urllib.parse import quote_plus
 from datetime import datetime, timezone
 
+from dataclasses import asdict
+
+from ..domain.enrichment import (
+    ENRICH_SCHEMA, Enriched, _norm, enrich_prompt, from_catalog, keyword_classify, validate_enrichment,
+)
 from ..domain.explore import GARMENTS, BasePiece, InvalidProfile
 from ..domain.explore_ai import (
     ARTICLES_SCHEMA, ARTICLES_SYSTEM, BRANDS_SCHEMA, BRANDS_SYSTEM, TRENDS_SCHEMA, TRENDS_SYSTEM, AIArticle,
@@ -17,6 +22,7 @@ from ..domain.explore_ai import (
 )
 from ..domain.options import COLORS
 from ..domain.style_catalog import SEASONS, STYLES
+from ..ports.knowledge import KnowledgeSource
 from ..ports.llm import LLMClient, LLMUnavailable
 from ..ports.wardrobe import Cache, ProfileRepository, WardrobeRepository
 from .ai_quota import AIQuota
@@ -37,8 +43,9 @@ class AIAnswer:
 
 class ExploreAIService:
     def __init__(self, llm: LLMClient | None, profiles: ProfileRepository, wardrobe: WardrobeRepository,
-                 cache: Cache, quota: AIQuota, clock=time.time):
+                 cache: Cache, quota: AIQuota, clock=time.time, knowledge: KnowledgeSource | None = None):
         self._llm = llm
+        self._knowledge = knowledge
         self._profiles = profiles
         self._wardrobe = wardrobe
         self._cache = cache
@@ -143,3 +150,43 @@ class ExploreAIService:
                       else "No se han podido generar las tendencias.")
         return AIAnswer(source if items else "reglas", model, notice,
                         {"month": f"{MONTHS[now.month - 1]} de {now.year}", "items": items})
+
+    # ------------------------------------------------- investigar lo que añades
+    async def enrich(self, owner: str, kind: str, name: str) -> Enriched:
+        """¿Qué es esta marca / quién es esta persona y qué estilo tiene? Se guarda para todos 90 días."""
+        name = " ".join((name or "").split())[:60]
+        if kind not in ("brand", "icon") or len(name) < 2:
+            raise InvalidProfile("Escribe el nombre de la marca o la persona")
+        if (known := from_catalog(kind, name)):
+            return known
+        key = f"enrich:{kind}:{_norm(name)}"
+        if (hit := self._cache.get(key, 90 * 24 * HOURS)):
+            return Enriched(**hit)
+
+        summary = None
+        if self._knowledge is not None:
+            try:
+                summary = await self._knowledge.lookup(name, "marca de ropa" if kind == "brand" else "")
+            except Exception as exc:  # una web externa nunca debe romper la app
+                log.info("No se ha podido consultar la fuente de conocimiento: %s", exc)
+        text = f"{summary.description}. {summary.extract}" if summary else ""
+        wiki_url = summary.url if summary else None
+
+        result = None
+        if self._llm is not None and self._quota.take(owner):
+            try:
+                answer = await self._llm.complete_json(
+                    enrich_prompt(kind), to_prompt(nombre=name, informacion_de_wikipedia=text or None), ENRICH_SCHEMA)
+                result = validate_enrichment(kind, name, answer.data, "wikipedia+ia" if summary else "ia", wiki_url)
+            except LLMUnavailable as exc:
+                log.info("IA no disponible para investigar «%s»: %s", name, exc)
+        if (result is None or not result.found) and summary:
+            styles, price, green = keyword_classify(text)
+            first = summary.extract.split(". ")[0][:250]
+            result = Enriched(kind, name, True, summary.description or first, styles,
+                              price if kind == "brand" else None, green and kind == "brand",
+                              "palabras_clave" if styles else "wikipedia", wiki_url=wiki_url)
+        result = result or Enriched(kind, name, False)
+        if result.found:
+            self._cache.set(key, asdict(result))
+        return result

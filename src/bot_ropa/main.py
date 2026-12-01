@@ -32,7 +32,8 @@ STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 def create_app(settings: Settings | None = None, provider=None, geocoder=None,
                attribution: str | None = None, product_reader=None, wardrobe_repo=None,
-               photo_storage=None, profile_repo=None, outfit_repo=None, llm=None, cache=None) -> FastAPI:
+               photo_storage=None, profile_repo=None, outfit_repo=None, llm=None, cache=None,
+               knowledge=None, reverse_geocoder=None) -> FastAPI:
     settings = settings or get_settings()
     client = None
     if provider is None:
@@ -76,9 +77,19 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.state.wardrobe_outfit = WardrobeOutfitService(
         app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota)
     app.state.explore_ai = ExploreAIService(
-        llm, profile_repo, wardrobe_repo, cache or SqliteCache(settings.database_path), quota)
+        llm, profile_repo, wardrobe_repo, cache or SqliteCache(settings.database_path), quota,
+        knowledge=knowledge if knowledge is not None else _make_knowledge())
     app.state.outfits = OutfitsService(
         outfit_repo or SqliteOutfitRepository(settings.database_path), photo_storage, wardrobe_repo)
+    if reverse_geocoder is None:
+        if settings.weather_provider == "demo":
+            reverse_geocoder = demo.DemoReverseGeocoder()
+        else:
+            from .adapters.weather.reverse import NominatimReverseGeocoder
+            reverse_geocoder = NominatimReverseGeocoder()
+    app.state.reverse_geocoder = reverse_geocoder
+    from .adapters.weather.reverse import ATTRIBUTION as REVERSE_ATTRIBUTION
+    app.state.reverse_attribution = REVERSE_ATTRIBUTION
     app.state.secure_cookies = settings.secure_cookies
     app.include_router(router)
     app.include_router(wardrobe_api.router)
@@ -86,6 +97,11 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.include_router(outfits_api.router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="web")
     return app
+
+
+def _make_knowledge():
+    from .adapters.knowledge.wikipedia import WikipediaClient
+    return WikipediaClient()
 
 
 def _make_llm(settings: Settings):

@@ -35,7 +35,8 @@ def test_profile_validation_drops_unknown_and_dedupes():
                                 "custom_brands": [" Mi Marca ", "mi marca", ""], "budget": [1, 7],
                                 "custom_icons": [{"name": "Mi prima", "styles": ["casual", "nope"]}]})
     assert p.styles == ("minimalista",) and p.brands == ("zara",)
-    assert p.custom_brands == ("Mi Marca",) and p.budget == (1,)
+    assert [c.name for c in p.custom_brands] == ["Mi Marca"] and p.budget == (1,)
+    assert p.custom_brands[0].source == "usuario"  # perfiles antiguos (solo nombre) se siguen leyendo
     assert p.custom_icons[0].styles == ("casual",)
     assert StyleProfile.from_dict(p.to_dict()) == p
     with pytest.raises(InvalidProfile):

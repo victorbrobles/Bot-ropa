@@ -25,17 +25,66 @@ class InvalidProfile(ValueError):
 
 
 # ================================================================== perfil
+SOURCES = ("usuario", "wikipedia", "ia", "wikipedia+ia", "palabras_clave")
+
+
+def _clean_text(value, limit: int) -> str:
+    return " ".join(str(value or "").split())[:limit]
+
+
 @dataclass(frozen=True)
 class CustomIcon:
+    """Persona que añade el usuario. La app la investiga (Wikipedia + IA) para saber su estilo."""
     name: str
     styles: tuple[str, ...]
+    description: str = ""
+    source: str = "usuario"
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "styles": list(self.styles), "description": self.description, "source": self.source}
+
+    @classmethod
+    def from_any(cls, data) -> "CustomIcon | None":
+        if isinstance(data, str):
+            data = {"name": data}
+        if not isinstance(data, dict) or not (name := _clean_text(data.get("name"), 60)):
+            return None
+        return cls(name, tuple(dict.fromkeys(s for s in data.get("styles") or [] if s in STYLES))[:4],
+                   _clean_text(data.get("description"), 300),
+                   data.get("source") if data.get("source") in SOURCES else "usuario")
+
+
+@dataclass(frozen=True)
+class CustomBrand:
+    """Marca que añade el usuario y que no está en el catálogo. También se investiga."""
+    name: str
+    styles: tuple[str, ...] = ()
+    price: int | None = None  # 1-3 si se conoce
+    description: str = ""
+    sustainable: bool = False
+    source: str = "usuario"
+
+    def to_dict(self) -> dict:
+        return {"name": self.name, "styles": list(self.styles), "price": self.price,
+                "description": self.description, "sustainable": self.sustainable, "source": self.source}
+
+    @classmethod
+    def from_any(cls, data) -> "CustomBrand | None":
+        if isinstance(data, str):  # perfiles antiguos guardaban solo el nombre
+            data = {"name": data}
+        if not isinstance(data, dict) or not (name := _clean_text(data.get("name"), 60)):
+            return None
+        price = data.get("price") if data.get("price") in PRICE_LABELS else None
+        return cls(name, tuple(dict.fromkeys(s for s in data.get("styles") or [] if s in STYLES))[:4], price,
+                   _clean_text(data.get("description"), 300), bool(data.get("sustainable")),
+                   data.get("source") if data.get("source") in SOURCES else "usuario")
 
 
 @dataclass(frozen=True)
 class StyleProfile:
     styles: tuple[str, ...] = ()
     brands: tuple[str, ...] = ()  # ids del catálogo
-    custom_brands: tuple[str, ...] = ()  # nombres libres
+    custom_brands: tuple[CustomBrand, ...] = ()  # marcas fuera del catálogo
     icons: tuple[str, ...] = ()
     custom_icons: tuple[CustomIcon, ...] = ()
     budget: tuple[int, ...] = ()  # 1, 2, 3; vacío = cualquiera
@@ -52,8 +101,8 @@ class StyleProfile:
     def to_dict(self) -> dict:
         return {
             "styles": list(self.styles), "brands": list(self.brands),
-            "custom_brands": list(self.custom_brands), "icons": list(self.icons),
-            "custom_icons": [{"name": c.name, "styles": list(c.styles)} for c in self.custom_icons],
+            "custom_brands": [c.to_dict() for c in self.custom_brands], "icons": list(self.icons),
+            "custom_icons": [c.to_dict() for c in self.custom_icons],
             "budget": list(self.budget), "sustainable": self.sustainable,
             "secondhand": self.secondhand, "fit": self.fit, "inspiration": self.inspiration,
         }
@@ -66,25 +115,21 @@ class StyleProfile:
         def ids(key, valid):
             return tuple(dict.fromkeys(v for v in data.get(key) or [] if v in valid))
 
-        def names(values):
-            out = []
-            for v in values or []:
-                text = " ".join(str(v).split())[:60]
-                if text and text.lower() not in {o.lower() for o in out}:
-                    out.append(text)
+        def unique(values, parse):
+            out, seen = [], set()
+            for v in (values or [])[:MAX_CUSTOM * 2]:
+                item = parse(v)
+                if item and _norm(item.name) not in seen:
+                    seen.add(_norm(item.name))
+                    out.append(item)
             return tuple(out[:MAX_CUSTOM])
-
-        customs = []
-        for c in (data.get("custom_icons") or [])[:MAX_CUSTOM]:
-            if isinstance(c, dict) and (name := " ".join(str(c.get("name", "")).split())[:60]):
-                customs.append(CustomIcon(name, tuple(dict.fromkeys(s for s in c.get("styles") or [] if s in STYLES))))
         fit = data.get("fit") if data.get("fit") in ("cualquiera", "masculino", "femenino") else "cualquiera"
         return cls(
             styles=ids("styles", STYLES),
             brands=ids("brands", BRANDS),
-            custom_brands=names(data.get("custom_brands")),
+            custom_brands=unique(data.get("custom_brands"), CustomBrand.from_any),
             icons=ids("icons", ICONS),
-            custom_icons=tuple(customs),
+            custom_icons=unique(data.get("custom_icons"), CustomIcon.from_any),
             budget=tuple(sorted({b for b in data.get("budget") or [] if b in PRICE_LABELS})),
             sustainable=bool(data.get("sustainable")),
             secondhand=bool(data.get("secondhand")),
@@ -107,6 +152,9 @@ def style_affinity(profile: StyleProfile, wardrobe: list[WardrobeItem]) -> list[
             score[s] += 2
     for b in profile.brands:
         for s in BRANDS[b].styles:
+            score[s] += 1
+    for c in profile.custom_brands:
+        for s in c.styles:
             score[s] += 1
     for brand in owned_brands(wardrobe):
         for s in brand.styles:
@@ -170,16 +218,25 @@ def pick_color(existing: list[str], style: Style, slot: str, used: set[str]) -> 
 
 
 # =============================================================== enlaces
-def shop_links(article: str, brands: list[Brand], secondhand: bool) -> list[dict]:
-    """Enlaces para buscar el artículo: en las webs de las marcas, en Google Shopping y de segunda mano."""
-    links = [{"label": b.name, "url": f"https://www.google.com/search?q={quote_plus(article)}+site%3A{b.domain}",
-              "brand": b.id} for b in brands]
+def shop_links(article: str, brands: list[Brand], secondhand: bool, custom: list[str] = ()) -> list[dict]:
+    """Enlaces para buscar el artículo: en las webs de las marcas, en Google Shopping y de segunda mano.
+
+    `custom` son marcas añadidas por el usuario (sin web conocida): se buscan por nombre."""
+    links = [{"label": name, "url": f"https://www.google.com/search?q={quote_plus(article + ' ' + name)}",
+              "brand": None} for name in custom]
+    links += [{"label": b.name, "url": f"https://www.google.com/search?q={quote_plus(article)}+site%3A{b.domain}",
+               "brand": b.id} for b in brands]
     links.append({"label": "Comparar en Google Shopping",
                   "url": f"https://www.google.com/search?tbm=shop&q={quote_plus(article)}", "brand": None})
     if secondhand:
         links.append({"label": "De segunda mano en Vinted",
                       "url": f"https://www.vinted.es/catalog?search_text={quote_plus(article)}", "brand": "vinted"})
     return links
+
+
+def custom_for(style: Style, profile: StyleProfile, limit: int = 2) -> list[str]:
+    """Tus marcas añadidas a mano que encajan con el estilo (o de las que aún no sabemos el estilo)."""
+    return [c.name for c in profile.custom_brands if not c.styles or style.id in c.styles][:limit]
 
 
 def brands_for(style: Style, slot: str, profile: StyleProfile, limit: int = 3) -> list[Brand]:
@@ -300,7 +357,8 @@ def complete_outfit(base: list[BasePiece], profile: StyleProfile, wardrobe: list
         suggestions.append(Suggestion(
             slot=slot, base_type=base_type, color=color if color != "vaquero" else "azul",
             article=article, reason=reason, owned=owned, use_owned=exact,
-            links=[] if exact else shop_links(article, brands_for(style, slot, profile), profile.secondhand),
+            links=[] if exact else shop_links(article, brands_for(style, slot, profile), profile.secondhand,
+                                              custom_for(style, profile)),
         ))
         if color != "vaquero":
             used.add(color)
@@ -405,18 +463,22 @@ def discover_brands(profile: StyleProfile, wardrobe: list[WardrobeItem], limit: 
     """Marcas que no tienes ni sigues y que encajan con tu estilo y tu presupuesto."""
     affinity = dict(style_affinity(profile, wardrobe))
     known = set(profile.brands) | {b.id for b in owned_brands(wardrobe)}
-    custom = {_norm(n) for n in profile.custom_brands}
+    custom = {_norm(c.name) for c in profile.custom_brands}
     favorites = [BRANDS[b] for b in profile.brands]
     picks = []
     for b in BRANDS.values():
         if b.kind != "marca" or b.id in known or _norm(b.name) in custom:
             continue
         reasons = []
-        score = sum(affinity.get(s, 0) for s in b.styles) / max(len(b.styles), 1) * 2
+        # Cuenta sobre todo su estilo que mejor te encaja; los demás suman un poco.
+        fits = sorted((affinity.get(s, 0) for s in b.styles), reverse=True) or [0]
+        score = 2 * fits[0] + 0.3 * sum(fits[1:])
         top = max(b.styles, key=lambda s: affinity.get(s, 0))
         if affinity.get(top, 0) > 0:
             reasons.append(f"Encaja con tu estilo {STYLES[top].label.lower()}")
         similar = [f.name for f in favorites if set(f.styles) & set(b.styles) and abs(f.price - b.price) <= 1]
+        similar += [c.name for c in profile.custom_brands if set(c.styles) & set(b.styles)
+                    and (c.price is None or abs(c.price - b.price) <= 1)]
         if similar:
             score += 1
             reasons.append(f"Si te gusta {similar[0]}")
@@ -460,7 +522,7 @@ def wardrobe_gaps(profile: StyleProfile, wardrobe: list[WardrobeItem], styles: i
             article = article_name(base_type, color or "azul", style) if (color or base_type in DENIM_TYPES) \
                 else GARMENTS[base_type].name
             links = [] if owned else shop_links(article, brands_for(style, GARMENTS[base_type].slot, profile),
-                                                profile.secondhand)
+                                                profile.secondhand, custom_for(style, profile))
             out.append(Essential(style, base_type, color, article, owned, links))
     return out
 
@@ -469,7 +531,12 @@ def news_links(profile: StyleProfile, discovered: list[BrandPick], limit: int = 
     """Accesos a las novedades de tus marcas (y de las que te recomendamos)."""
     brands = [BRANDS[b] for b in profile.brands] + [p.brand for p in discovered]
     out, seen = [], set()
+    for c in profile.custom_brands:  # las que añadiste tú también salen
+        out.append({"brand": None, "name": c.name, "url": f"https://www.google.com/search?q={quote_plus(c.name + ' web oficial')}",
+                    "favorite": True, "search": f"https://www.google.com/search?q={quote_plus(c.name + ' nueva colección')}"})
     for b in brands:
+        if len(out) >= limit:
+            break
         if b.id in seen or b.kind != "marca":
             continue
         seen.add(b.id)
