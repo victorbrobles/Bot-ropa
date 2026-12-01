@@ -11,13 +11,16 @@ from fastapi.staticfiles import StaticFiles
 from .adapters.weather import demo, open_meteo
 from .adapters.weather.cache import CachedWeatherProvider
 from .adapters.persistence.photos import LocalPhotoStorage
+from .adapters.persistence.sqlite_cache import SqliteCache
 from .adapters.persistence.sqlite_outfits import SqliteOutfitRepository
 from .adapters.persistence.sqlite_profiles import SqliteProfileRepository
 from .adapters.product_page.reader import HttpProductPageReader
 from .adapters.persistence.sqlite_wardrobe import SqliteWardrobeRepository
 from .adapters.web import explore_api, outfits_api, wardrobe_api
 from .adapters.web.api import router
+from .application.ai_quota import AIQuota
 from .application.explore import ExploreService
+from .application.explore_ai import ExploreAIService
 from .application.outfits import OutfitsService
 from .application.wardrobe import WardrobeService
 from .application.recommend_outfit import RecommendOutfit
@@ -29,7 +32,7 @@ STATIC_DIR = Path(__file__).parent / "web" / "static"
 
 def create_app(settings: Settings | None = None, provider=None, geocoder=None,
                attribution: str | None = None, product_reader=None, wardrobe_repo=None,
-               photo_storage=None, profile_repo=None, outfit_repo=None, llm=None) -> FastAPI:
+               photo_storage=None, profile_repo=None, outfit_repo=None, llm=None, cache=None) -> FastAPI:
     settings = settings or get_settings()
     client = None
     if provider is None:
@@ -68,9 +71,12 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     )
     profile_repo = profile_repo or SqliteProfileRepository(settings.database_path)
     app.state.explore = ExploreService(profile_repo, wardrobe_repo)
-    llm = llm if llm is not None else _make_llm(settings)
+    llm = (llm if llm is not None else _make_llm(settings)) or None
+    quota = AIQuota(settings.ai_daily_limit)  # un único límite diario para todas las funciones con IA
     app.state.wardrobe_outfit = WardrobeOutfitService(
-        app.state.recommend_outfit, wardrobe_repo, profile_repo, llm or None, daily_limit=settings.ai_daily_limit)
+        app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota)
+    app.state.explore_ai = ExploreAIService(
+        llm, profile_repo, wardrobe_repo, cache or SqliteCache(settings.database_path), quota)
     app.state.outfits = OutfitsService(
         outfit_repo or SqliteOutfitRepository(settings.database_path), photo_storage, wardrobe_repo)
     app.state.secure_cookies = settings.secure_cookies

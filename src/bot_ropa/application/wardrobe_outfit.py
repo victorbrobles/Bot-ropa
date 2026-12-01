@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import time
-from collections import defaultdict
 
 from ..domain.recommender import OutfitPreferences
 from ..domain.style_catalog import BRANDS, ICONS, STYLES
@@ -12,6 +11,7 @@ from ..domain.wardrobe_picker import WardrobeOutfit, build_prompt, candidates, r
 from ..domain.weather import Location
 from ..ports.llm import LLMClient, LLMUnavailable
 from ..ports.wardrobe import ProfileRepository, WardrobeRepository
+from .ai_quota import AIQuota
 from .recommend_outfit import OutingPlan, OutfitResult, RecommendOutfit
 
 log = logging.getLogger(__name__)
@@ -19,14 +19,12 @@ log = logging.getLogger(__name__)
 
 class WardrobeOutfitService:
     def __init__(self, recommend: RecommendOutfit, wardrobe: WardrobeRepository, profiles: ProfileRepository,
-                 llm: LLMClient | None, daily_limit: int = 40, clock=time.time):
+                 llm: LLMClient | None, daily_limit: int = 40, clock=time.time, quota: AIQuota | None = None):
         self._recommend = recommend
         self._wardrobe = wardrobe
         self._profiles = profiles
         self._llm = llm
-        self._limit = daily_limit
-        self._clock = clock
-        self._usage: dict[tuple[str, int], int] = defaultdict(int)
+        self._quota = quota or AIQuota(daily_limit, clock)
 
     async def execute(self, owner: str, origin: Location, plan: OutingPlan, prefs: OutfitPreferences,
                       destination: Location | None = None, plan_text: str | None = None
@@ -39,7 +37,7 @@ class WardrobeOutfitService:
         fallback = rule_pick(result.outfit, cands)
         if self._llm is None:
             return result, fallback
-        if not self._take_quota(owner):
+        if not self._quota.take(owner):
             fallback.notice = "Has usado todas las recomendaciones con IA de hoy: esta la han elegido las reglas."
             return result, fallback
 
@@ -55,15 +53,6 @@ class WardrobeOutfitService:
             log.warning("IA no disponible, se usan las reglas: %s", exc)
             fallback.notice = f"La IA no está disponible ({exc}). Esta selección la han hecho las reglas."
             return result, fallback
-
-    def _take_quota(self, owner: str) -> bool:
-        day = int(self._clock() // 86400)
-        if self._usage[(owner, day)] >= self._limit:
-            return False
-        self._usage[(owner, day)] += 1
-        for old in [k for k in self._usage if k[1] < day]:
-            del self._usage[old]
-        return True
 
     def _style(self, owner: str) -> dict | None:
         p = self._profiles.get(owner)

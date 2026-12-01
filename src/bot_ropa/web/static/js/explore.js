@@ -4,6 +4,7 @@ import { $, api, getOptions, h, storage, toast } from "./core.js";
 
 const TABS = [
   { id: "para_ti", label: "Para ti", icon: "✨" },
+  { id: "asistente", label: "Asistente", icon: "🤖" },
   { id: "completar", label: "Completar un look", icon: "🧩" },
   { id: "marcas", label: "Marcas", icon: "🏷️" },
   { id: "faltan", label: "Lo que te falta", icon: "📋" },
@@ -65,6 +66,30 @@ function lookCard(plan, { title, reason } = {}) {
     plan.tips.length ? h("p", { class: "muted small" }, "💡 ", plan.tips.join(" ")) : null);
 }
 
+// ------------------------------------------------------------ IA
+const AI_EXAMPLES = ["Algo para una boda de invierno", "Quiero un estilo más old money", "Básicos de calidad para entretiempo",
+  "Ropa cómoda pero arreglada para la oficina", "Un toque de color para mis looks negros"];
+
+function sourceBadge(res) {
+  if (!res) return null;
+  const label = res.source === "ia" ? "✨ Con IA" : res.source === "cache" ? "✨ Con IA (guardado)" : "⚙️ Por reglas";
+  return h("span", { class: `src-badge ${res.source !== "reglas" ? "ai" : ""}`, title: res.model || "" }, label);
+}
+
+function articleCard(a) {
+  return h("article", { class: "card article-card" },
+    h("div", { class: "article-head" },
+      h("span", { class: "item-swatch small", vars: { "--c": a.color?.hex || "#ddd" }, "aria-hidden": "true" },
+        { parte_superior: "👕", capa_intermedia: "🧶", abrigo: "🧥", parte_inferior: "👖", pieza_unica: "👗", calzado: "👟" }[a.slot] || "👜"),
+      h("div", {},
+        h("span", { class: "item-slot" }, a.slot_label, a.color ? ` · ${a.color.label}` : ""),
+        h("strong", {}, a.name),
+        h("span", { class: "muted small" }, ` ${a.price_label}`))),
+    a.description ? h("p", { class: "small" }, a.description) : null,
+    a.why ? h("p", { class: "muted small" }, "💡 ", a.why) : null,
+    linksRow(a.links));
+}
+
 // ================================================================== vista
 export const exploreView = {
   started: false,
@@ -77,7 +102,8 @@ export const exploreView = {
   tab: storage.get("exploreTab", "para_ti"),
   error: null,
   loading: true,
-  builder: { pieces: [], style: "", occasion: null, result: null, busy: false },
+  builder: { pieces: [], style: "", occasion: null, result: null, busy: false, ai: null, aiBusy: false },
+  ai: { status: null, query: "", articles: null, articlesBusy: false, brands: null, brandsBusy: false, trends: null, trendsBusy: false },
   brandFilter: { price: null, sustainable: false },
 
   async enter() {
@@ -88,11 +114,12 @@ export const exploreView = {
     this.loading = true;
     this.render();
     try {
-      const [catalog, options, profile, feed, wardrobe] = await Promise.all([
+      const [catalog, options, profile, feed, wardrobe, status] = await Promise.all([
         this.catalog || api("/explore/catalog"), getOptions(), api("/explore/profile"),
-        api("/explore/feed"), api("/wardrobe/items").then((d) => d.items),
+        api("/explore/feed"), api("/wardrobe/items").then((d) => d.items), api("/explore/ai/status"),
       ]);
       Object.assign(this, { catalog, options, profile, feed, wardrobe, error: null, brands: null });
+      this.ai.status = status;
       if (feed.profile_empty && !storage.get("exploreSeen", false)) {
         storage.set("exploreSeen", true);
         this.tab = "estilo";
@@ -127,7 +154,7 @@ export const exploreView = {
     if (this.loading && !this.feed) {
       return main.replaceChildren(h("div", { class: "skeleton", style: { height: "320px" } }));
     }
-    const views = { para_ti: () => this.paraTi(), completar: () => this.completar(), marcas: () => this.marcas(),
+    const views = { para_ti: () => this.paraTi(), asistente: () => this.asistente(), completar: () => this.completar(), marcas: () => this.marcas(),
       faltan: () => this.faltan(), estilo: () => this.estilo() };
     main.replaceChildren(views[this.tab]());
   },
@@ -158,6 +185,120 @@ export const exploreView = {
         h("div", { class: "row-between" }, h("h2", { class: "ex-title" }, "Marcas que podrían gustarte"),
           h("button", { type: "button", class: "link-btn", onclick: () => this.setTab("marcas") }, "Ver todas")),
         h("div", { class: "brand-grid" }, f.brands.slice(0, 4).map((b) => this.brandCard(b)))) : null);
+  },
+
+  // ------------------------------------------------------------ Asistente IA
+  asistente() {
+    const ai = this.ai;
+    const st = ai.status || {};
+    const input = h("textarea", { rows: 2, id: "ai-query", placeholder: "p. ej. «busco algo para una boda de invierno, elegante pero cómodo»" }, ai.query);
+    input.addEventListener("input", () => { ai.query = input.value; });
+    const ask = () => this.runArticles();
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); ask(); } });
+    const arts = ai.articles;
+    return h("div", { class: "ex-stack" },
+      h("p", { class: "muted small" }, st.enabled
+        ? `✨ IA activa (${st.model}). Las respuestas se guardan unas horas para no repetir consultas.`
+        : "⚙️ La IA está desactivada: verás recomendaciones por reglas. Actívala con LLM_PROVIDER en el archivo .env."),
+      h("section", { class: "card ex-card ai-ask" },
+        h("h2", {}, "¿Qué estás buscando?"),
+        h("p", { class: "muted small" }, "Pídelo con tus palabras. Tendremos en cuenta tu estilo, tus marcas, tus referentes y lo que ya tienes."),
+        input,
+        h("div", { class: "chips" }, AI_EXAMPLES.map((ex) => h("button", { type: "button", class: "chip small-chip",
+          onclick: () => { ai.query = ex; this.runArticles(); } }, ex))),
+        h("button", { type: "button", class: "btn btn-primary", disabled: ai.articlesBusy, onclick: ask },
+          ai.articlesBusy ? "Pensando…" : "Buscar ideas")),
+      ai.articlesBusy && !arts ? h("div", { class: "card ai-wait" }, h("span", { class: "spinner" }), "La IA está preparando ideas para ti…") : null,
+      arts ? h("section", { id: "ai-articles", class: `ex-stack ${ai.articlesBusy ? "updating" : ""}` },
+        h("div", { class: "row-between" }, h("h2", { class: "ex-title" }, "Ideas para ti"), sourceBadge(arts)),
+        arts.notice ? h("p", { class: "warn-line small" }, arts.notice) : null,
+        arts.intro ? h("p", {}, arts.intro) : null,
+        h("div", { class: "article-grid" }, arts.articles.map(articleCard))) : null,
+
+      h("section", { class: "card ex-card" },
+        h("div", { class: "row-between" }, h("h2", {}, "Marcas que encajan contigo"), sourceBadge(ai.brands)),
+        h("p", { class: "muted small" }, "Parecidas a tus favoritas, algunas que quizá no conoces y otras para tu estilo."),
+        ai.brands ? null : h("button", { type: "button", class: "btn btn-primary", disabled: ai.brandsBusy,
+          onclick: () => this.runBrands(false) }, ai.brandsBusy ? "Pensando…" : "Recomendarme marcas"),
+        ai.brands?.notice ? h("p", { class: "warn-line small" }, ai.brands.notice) : null,
+        ai.brands ? h("div", { class: `ex-stack ${ai.brandsBusy ? "updating" : ""}` },
+          ai.brands.groups.map((g) => h("div", {}, h("h3", { class: "subhead" }, g.title),
+            h("div", { class: "brand-grid" }, g.brands.map((b) => this.aiBrandCard(b))))),
+          h("button", { type: "button", class: "link-btn", disabled: ai.brandsBusy, onclick: () => this.runBrands(true) },
+            "↻ Pedir otras recomendaciones")) : null),
+
+      h("section", { class: "card ex-card" },
+        h("div", { class: "row-between" }, h("h2", {}, "Tendencias del mes"), sourceBadge(ai.trends)),
+        ai.trends ? null : h("button", { type: "button", class: "btn btn-ghost", disabled: ai.trendsBusy,
+          onclick: () => this.runTrends(false) }, ai.trendsBusy ? "Cargando…" : "Ver tendencias"),
+        ai.trends?.notice ? h("p", { class: "warn-line small" }, ai.trends.notice) : null,
+        ai.trends?.items.length ? h("div", { class: "ex-stack" },
+          h("p", { class: "muted small" }, `Generadas por la IA para ${ai.trends.month}. Pueden no recoger lo último de esta semana.`),
+          h("ol", { class: "trend-list" }, ai.trends.items.map((t) => h("li", {},
+            h("strong", {}, t.title), h("p", { class: "small" }, t.description),
+            t.how_to_wear ? h("p", { class: "muted small" }, "👗 ", t.how_to_wear) : null,
+            h("a", { class: "shop-link", href: t.search_url, target: "_blank", rel: "noopener noreferrer" }, "Ver prendas ↗")))),
+          h("button", { type: "button", class: "link-btn", disabled: ai.trendsBusy, onclick: () => this.runTrends(true) }, "↻ Actualizar")) : null));
+  },
+
+  aiBrandCard(b) {
+    const fav = b.in_catalog ? this.profile.brands.includes(b.id) : this.profile.custom_brands.includes(b.name);
+    return h("article", { class: "card brand-card" },
+      h("div", { class: "brand-head" },
+        h("span", { class: "brand-logo", "aria-hidden": "true" }, b.name.replace(/[^A-Za-z0-9&]/g, "").slice(0, 2).toUpperCase()),
+        h("div", {}, h("strong", {}, b.name), h("span", { class: "muted small" }, ` ${b.price_label}`, b.sustainable ? " · 🌱" : ""))),
+      b.in_catalog ? null : h("span", { class: "badge badge-warn" }, "Sugerida por la IA: compruébala"),
+      b.styles.length ? h("div", { class: "chips" }, b.styles.map((s) => h("span", { class: "chip static small-chip" }, s.label))) : null,
+      b.why ? h("p", { class: "small" }, b.why) : null,
+      h("div", { class: "brand-actions" },
+        h("a", { class: "btn btn-ghost btn-small", href: b.url || b.search_url, target: "_blank", rel: "noopener noreferrer" },
+          b.url ? "Visitar web ↗" : "Buscarla ↗"),
+        h("button", { type: "button", class: "btn btn-small " + (fav ? "btn-ghost" : "btn-primary"), onclick: async () => {
+          const p = structuredClone(this.profile);
+          if (b.in_catalog) p.brands = fav ? p.brands.filter((x) => x !== b.id) : [...p.brands, b.id];
+          else p.custom_brands = fav ? p.custom_brands.filter((x) => x !== b.name) : [...p.custom_brands, b.name];
+          await this.saveProfile(p, { quiet: true });
+          toast(fav ? "Quitada de tus marcas" : "Añadida a tus marcas");
+        } }, fav ? "♥ En tus marcas" : "♡ Me gusta")));
+  },
+
+  async runArticles(extra = {}) {
+    const ai = this.ai;
+    if (!ai.query.trim() && !extra.pieces) return toast("Escribe qué estás buscando");
+    ai.articlesBusy = true;
+    this.render();
+    try {
+      ai.articles = await api("/explore/ai/articles", { method: "POST", body: JSON.stringify({ query: ai.query.trim() || null, ...extra }) });
+    } catch (err) {
+      toast(err.message);
+    }
+    ai.articlesBusy = false;
+    this.render();
+    $("#ai-articles")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+
+  async runBrands(refresh) {
+    this.ai.brandsBusy = true;
+    this.render();
+    try {
+      this.ai.brands = await api("/explore/ai/brands", { method: "POST", body: JSON.stringify({ refresh }) });
+    } catch (err) {
+      toast(err.message);
+    }
+    this.ai.brandsBusy = false;
+    this.render();
+  },
+
+  async runTrends(refresh) {
+    this.ai.trendsBusy = true;
+    this.render();
+    try {
+      this.ai.trends = await api("/explore/ai/trends", { method: "POST", body: JSON.stringify({ refresh }) });
+    } catch (err) {
+      toast(err.message);
+    }
+    this.ai.trendsBusy = false;
+    this.render();
   },
 
   // ---------------------------------------------------- Completar un look
@@ -213,9 +354,35 @@ export const exploreView = {
             h("div", { class: "chips" }, o.occasions.map((oc) => h("button", { type: "button", class: "chip",
               "aria-pressed": String(b.occasion === oc.id),
               onclick: () => { b.occasion = b.occasion === oc.id ? null : oc.id; b.result = null; this.render(); } }, oc.icon, " ", oc.label))))),
-        h("button", { type: "button", class: "btn btn-primary", disabled: !b.pieces.length || b.busy, onclick: () => this.runComplete() },
-          b.busy ? "Pensando…" : "¿Qué me pongo con esto?")),
+        h("div", { class: "flow-actions" },
+          h("button", { type: "button", class: "btn btn-primary", disabled: !b.pieces.length || b.busy, onclick: () => this.runComplete() },
+            b.busy ? "Pensando…" : "¿Qué me pongo con esto?"),
+          h("button", { type: "button", class: "btn btn-ghost", disabled: !b.pieces.length || b.aiBusy, onclick: () => this.runCompleteAI() },
+            b.aiBusy ? "La IA está pensando…" : "✨ Pedir ideas a la IA"))),
+      b.ai ? h("section", { id: "ex-ai-result", class: "ex-stack" },
+        h("div", { class: "row-between" }, h("h2", { class: "ex-title" }, "Ideas de la IA para completarlo"), sourceBadge(b.ai)),
+        b.ai.notice ? h("p", { class: "warn-line small" }, b.ai.notice) : null,
+        b.ai.intro ? h("p", {}, b.ai.intro) : null,
+        h("div", { class: "article-grid" }, b.ai.articles.map(articleCard))) : null,
       b.result ? h("div", { id: "ex-result" }, lookCard(b.result, { title: "Tu look completo", reason: `Estilo ${b.result.style.label.toLowerCase()} · ${b.result.season}` })) : null);
+  },
+
+  async runCompleteAI() {
+    const b = this.builder;
+    b.aiBusy = true;
+    this.render();
+    try {
+      b.ai = await api("/explore/ai/articles", { method: "POST", body: JSON.stringify({
+        pieces: b.pieces.map((p) => (p.item_id ? { item_id: p.item_id } : { base_type: p.base_type, color: p.color })),
+        style: b.style || null,
+        query: b.occasion ? `Para la ocasión: ${this.options.occasions.find((o) => o.id === b.occasion).label}` : null,
+      }) });
+    } catch (err) {
+      toast(err.message);
+    }
+    b.aiBusy = false;
+    this.render();
+    $("#ex-ai-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
   },
 
   async runComplete() {
@@ -379,7 +546,16 @@ export const exploreView = {
     const check = (key, label) => h("label", { class: "check" },
       h("input", { type: "checkbox", checked: draft[key], onchange: (e) => { draft[key] = e.target.checked; } }), h("span", {}, label));
 
+    const inspiration = h("textarea", { rows: 3, maxlength: 500,
+      placeholder: "p. ej. «me encanta el street style de Copenhague, la estética de las pelis de los 90 y los colores tierra»" },
+    draft.inspiration || "");
+    inspiration.addEventListener("input", () => { draft.inspiration = inspiration.value; });
+
     return h("div", { class: "ex-stack" },
+      h("section", { class: "card ex-card" },
+        h("h2", {}, "Tus inspiraciones"),
+        h("p", { class: "muted small" }, "Cuéntanos con tus palabras qué te inspira: ciudades, épocas, películas, cuentas que sigues… El asistente lo tendrá en cuenta."),
+        inspiration),
       h("section", { class: "card ex-card" },
         h("h2", {}, "¿Qué estilos te gustan?"), h("p", { class: "muted small" }, "Elige todos los que quieras."), styleCards),
       h("section", { class: "card ex-card" },

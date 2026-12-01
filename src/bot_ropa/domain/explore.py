@@ -42,10 +42,12 @@ class StyleProfile:
     sustainable: bool = False
     secondhand: bool = False
     fit: str = "cualquiera"
+    inspiration: str = ""  # con tus palabras: "el street style de Copenhague, series de los 90..."
 
     @property
     def empty(self) -> bool:
-        return not (self.styles or self.brands or self.custom_brands or self.icons or self.custom_icons)
+        return not (self.styles or self.brands or self.custom_brands or self.icons or self.custom_icons
+                    or self.inspiration)
 
     def to_dict(self) -> dict:
         return {
@@ -53,7 +55,7 @@ class StyleProfile:
             "custom_brands": list(self.custom_brands), "icons": list(self.icons),
             "custom_icons": [{"name": c.name, "styles": list(c.styles)} for c in self.custom_icons],
             "budget": list(self.budget), "sustainable": self.sustainable,
-            "secondhand": self.secondhand, "fit": self.fit,
+            "secondhand": self.secondhand, "fit": self.fit, "inspiration": self.inspiration,
         }
 
     @classmethod
@@ -87,6 +89,7 @@ class StyleProfile:
             sustainable=bool(data.get("sustainable")),
             secondhand=bool(data.get("secondhand")),
             fit=fit,
+            inspiration=" ".join(str(data.get("inspiration") or "").split())[:500],
         )
 
 

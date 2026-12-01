@@ -1,0 +1,145 @@
+"""Casos de uso de "Explorar con IA" (con caché, límite diario y vuelta a reglas)."""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import time
+from dataclasses import dataclass, field
+from urllib.parse import quote_plus
+from datetime import datetime, timezone
+
+from ..domain.explore import GARMENTS, BasePiece, InvalidProfile
+from ..domain.explore_ai import (
+    ARTICLES_SCHEMA, ARTICLES_SYSTEM, BRANDS_SCHEMA, BRANDS_SYSTEM, TRENDS_SCHEMA, TRENDS_SYSTEM, AIArticle,
+    BrandGroup, catalog_names, pieces_context, profile_context, rule_articles, rule_brands, to_prompt,
+    validate_articles, validate_brands,
+)
+from ..domain.options import COLORS
+from ..domain.style_catalog import SEASONS, STYLES
+from ..ports.llm import LLMClient, LLMUnavailable
+from ..ports.wardrobe import Cache, ProfileRepository, WardrobeRepository
+from .ai_quota import AIQuota
+
+log = logging.getLogger(__name__)
+HOURS = 3600
+MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+          "octubre", "noviembre", "diciembre"]
+
+
+@dataclass
+class AIAnswer:
+    source: str  # ia | reglas | cache
+    model: str | None
+    notice: str | None = None
+    payload: dict = field(default_factory=dict)
+
+
+class ExploreAIService:
+    def __init__(self, llm: LLMClient | None, profiles: ProfileRepository, wardrobe: WardrobeRepository,
+                 cache: Cache, quota: AIQuota, clock=time.time):
+        self._llm = llm
+        self._profiles = profiles
+        self._wardrobe = wardrobe
+        self._cache = cache
+        self._quota = quota
+        self._clock = clock
+
+    @property
+    def status(self) -> dict:
+        return {"enabled": self._llm is not None, "provider": getattr(self._llm, "name", None),
+                "model": getattr(self._llm, "model", None)}
+
+    def _month(self) -> int:
+        return datetime.fromtimestamp(self._clock(), timezone.utc).month
+
+    async def _ask(self, owner: str, cache_key: str, max_age: float, refresh: bool,
+                   system: str, prompt: str, schema: dict):
+        """Devuelve (datos, origen, modelo, aviso). Datos None => usar reglas."""
+        key = f"{cache_key}:{hashlib.sha256(prompt.encode()).hexdigest()[:16]}"
+        if not refresh and (hit := self._cache.get(key, max_age)):
+            return hit["data"], "cache", hit["model"], None
+        if self._llm is None:
+            return None, "reglas", None, None
+        if not self._quota.take(owner):
+            return None, "reglas", None, "Has usado todas las consultas con IA de hoy: te mostramos recomendaciones por reglas."
+        try:
+            answer = await self._llm.complete_json(system, prompt, schema)
+        except LLMUnavailable as exc:
+            log.warning("IA no disponible: %s", exc)
+            return None, "reglas", None, f"La IA no está disponible ({exc}). Te mostramos recomendaciones por reglas."
+        log.info("IA %s: %s+%s tokens, %.5f $", answer.model, answer.input_tokens, answer.output_tokens, answer.cost_usd)
+        self._cache.set(key, {"data": answer.data, "model": answer.model})
+        return answer.data, "ia", answer.model, None
+
+    # ---------------------------------------------------------------- marcas
+    async def brands(self, owner: str, refresh: bool = False) -> AIAnswer:
+        profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
+        ctx = profile_context(profile, wardrobe)
+        prompt = to_prompt(perfil=ctx, catalogo_de_marcas=catalog_names(profile))
+        data, source, model, notice = await self._ask(owner, f"brands:{owner}", 24 * HOURS, refresh,
+                                                      BRANDS_SYSTEM, prompt, BRANDS_SCHEMA)
+        groups: list[BrandGroup] = validate_brands(data, profile, wardrobe) if data else []
+        if not groups:
+            if data is not None:
+                notice = "La IA no ha devuelto marcas válidas. Te mostramos recomendaciones por reglas."
+            groups, source, model = rule_brands(profile, wardrobe), "reglas", None
+        return AIAnswer(source, model, notice, {"groups": groups})
+
+    # ------------------------------------------------------------- artículos
+    async def articles(self, owner: str, query: str | None, pieces: list[dict] | None = None,
+                       style_id: str | None = None, refresh: bool = False) -> AIAnswer:
+        profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
+        base = self._pieces(pieces or [], wardrobe)
+        query = " ".join((query or "").split())[:300] or None
+        if not query and not base:
+            raise InvalidProfile("Escribe qué buscas o elige alguna prenda para completar")
+        style = STYLES.get(style_id or "")
+        month = self._month()
+        prompt = to_prompt(
+            peticion=query, prendas_de_partida=pieces_context(base),
+            estilo_pedido=style.label if style else None,
+            temporada=f"{SEASONS[month][0]} ({MONTHS[month - 1]})",
+            perfil=profile_context(profile, wardrobe), catalogo_de_marcas=catalog_names(profile),
+        )
+        data, source, model, notice = await self._ask(owner, f"articles:{owner}", 12 * HOURS, refresh,
+                                                      ARTICLES_SYSTEM, prompt, ARTICLES_SCHEMA)
+        intro, arts = validate_articles(data, profile) if data else ("", [])
+        if not arts:
+            if data is not None:
+                notice = "La IA no ha devuelto artículos válidos. Te mostramos ideas por reglas."
+            intro, arts = rule_articles(profile, wardrobe, base, style_id, month)
+            source, model = "reglas", None
+        return AIAnswer(source, model, notice, {"intro": intro, "articles": arts})
+
+    def _pieces(self, pieces: list[dict], wardrobe) -> list[BasePiece]:
+        by_id = {i.id: i for i in wardrobe}
+        out = []
+        for p in pieces[:6]:
+            if p.get("item_id") in by_id:
+                d = by_id[p["item_id"]].details
+                out.append(BasePiece(d.base_type, d.colors[0].palette_id if d.colors else None, p["item_id"], d.name))
+            elif p.get("base_type") in GARMENTS:
+                out.append(BasePiece(p["base_type"], p.get("color") if p.get("color") in COLORS else None))
+        return out
+
+    # ------------------------------------------------------------ tendencias
+    async def trends(self, owner: str, refresh: bool = False) -> AIAnswer:
+        now = datetime.fromtimestamp(self._clock(), timezone.utc)
+        prompt = to_prompt(temporada=f"{SEASONS[now.month][0]} de {now.year}", mes=f"{MONTHS[now.month - 1]} de {now.year}")
+        # Una vez al mes para todos los usuarios (la clave no depende del usuario).
+        data, source, model, notice = await self._ask(owner, f"trends:{now:%Y-%m}", 31 * 24 * HOURS, refresh,
+                                                      TRENDS_SYSTEM, prompt, TRENDS_SCHEMA)
+        items = []
+        for t in (data or {}).get("items", [])[:6]:
+            title = " ".join(str(t.get("title", "")).split())[:80]
+            if title:
+                search = " ".join(str(t.get("search") or title).split())[:60]
+                items.append({"title": title, "description": str(t.get("description", ""))[:400],
+                              "how_to_wear": str(t.get("how_to_wear", ""))[:300],
+                              "search_url": f"https://www.google.com/search?tbm=shop&q={quote_plus(search)}"})
+        if not items and notice is None:
+            notice = ("Activa la IA para ver las tendencias del mes." if self._llm is None
+                      else "No se han podido generar las tendencias.")
+        return AIAnswer(source if items else "reglas", model, notice,
+                        {"month": f"{MONTHS[now.month - 1]} de {now.year}", "items": items})

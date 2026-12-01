@@ -132,7 +132,19 @@ Proveedores (`LLM_PROVIDER` en `.env`):
 | `anthropic` | Producción: Claude Haiku 5.5 por defecto (`ANTHROPIC_API_KEY`) | ~0,001 $ por consulta (orientativo) |
 | `none` | Solo reglas | Gratis |
 
-Cada usuario tiene un límite diario de consultas con IA (`AI_DAILY_LIMIT`).
+Cada usuario tiene un límite diario de consultas con IA (`AI_DAILY_LIMIT`), compartido por todas las
+funciones con IA.
+
+### Explorar con IA (pestaña «Asistente»)
+
+- **Ideas de artículos:** pides algo con tus palabras («algo para una boda de invierno») y propone prendas
+  concretas, con color, motivo, precio orientativo y enlaces de búsqueda. También en «Completar un look».
+- **Marcas:** parecidas a tus favoritas, otras que quizá no conoces y algunas para tu estilo. Las que no están
+  en el catálogo se marcan como «sugerida por la IA» y se enlazan con una búsqueda, nunca con una URL inventada.
+- **Tendencias del mes:** se generan una vez al mes y se comparten entre todos los usuarios.
+- **Mi estilo** tiene un campo de inspiraciones en texto libre que la IA tiene en cuenta.
+- Las respuestas se guardan en caché (tabla `ai_cache`) para no repetir consultas. Sin IA, se muestran
+  recomendaciones por reglas.
 
 ## Tests
 

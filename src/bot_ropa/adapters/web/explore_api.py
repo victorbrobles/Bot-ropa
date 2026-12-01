@@ -15,6 +15,10 @@ from .wardrobe_api import _item, get_owner
 router = APIRouter(prefix="/api/explore")
 
 
+def get_ai(request: Request):
+    return request.app.state.explore_ai
+
+
 def get_service(request: Request) -> ExploreService:
     return request.app.state.explore
 
@@ -133,3 +137,56 @@ def _plan(plan: OutfitPlan) -> dict:
         "palette": [c for c in (_color(c) for c in plan.palette) if c],
         "tips": plan.tips,
     }
+
+
+# ======================================================================= IA
+class AIBrandsIn(BaseModel):
+    refresh: bool = False
+
+
+class AIArticlesIn(BaseModel):
+    query: str | None = Field(None, max_length=300)
+    pieces: list[PieceIn] = Field(default_factory=list, max_length=6)
+    style: str | None = None
+    refresh: bool = False
+
+
+@router.get("/ai/status")
+async def ai_status(ai=Depends(get_ai)):
+    return ai.status
+
+
+@router.post("/ai/brands")
+async def ai_brands(body: AIBrandsIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    a = await ai.brands(owner, body.refresh)
+    return {**_meta(a), "groups": [{"title": g.title, "brands": [{
+        "name": b.name, "why": b.why, "price_label": b.price,
+        "styles": [{"id": s, "label": STYLES[s].label} for s in b.styles],
+        "in_catalog": b.catalog is not None, "id": b.catalog.id if b.catalog else None,
+        "url": b.catalog.url if b.catalog else None, "search_url": b.search_url,
+        "sustainable": bool(b.catalog and b.catalog.sustainable),
+    } for b in g.brands]} for g in a.payload["groups"]]}
+
+
+@router.post("/ai/articles")
+async def ai_articles(body: AIArticlesIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    try:
+        a = await ai.articles(owner, body.query, [p.model_dump() for p in body.pieces], body.style, body.refresh)
+    except InvalidProfile as exc:
+        raise HTTPException(422, str(exc)) from exc
+    from ...domain.explore_ai import SLOT_NAMES
+    return {**_meta(a), "intro": a.payload["intro"], "articles": [{
+        "name": x.name, "slot": x.slot, "slot_label": SLOT_NAMES[x.slot], "color": _color(x.color),
+        "description": x.description, "why": x.why, "price_label": x.price,
+        "brands": [b.name for b in x.brands] + x.other_brands, "links": x.links,
+    } for x in a.payload["articles"]]}
+
+
+@router.post("/ai/trends")
+async def ai_trends(body: AIBrandsIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    a = await ai.trends(owner, body.refresh)
+    return {**_meta(a), **a.payload}
+
+
+def _meta(a) -> dict:
+    return {"source": a.source, "model": a.model, "notice": a.notice}
