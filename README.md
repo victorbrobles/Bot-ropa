@@ -178,9 +178,11 @@ entrar: no la compartas.
 **En la misma wifi, sin túnel:** `uvicorn bot_ropa.main:app --app-dir src --host 0.0.0.0` y abre
 `http://IP-de-tu-PC:8000`. El móvil no dará la ubicación (exige HTTPS), pero puedes escribir tu ciudad.
 
-**Publicada en internet (Render):** `render.yaml` deja el despliegue listo ("New +" → "Blueprint").
-En Render no hay Ollama: va sin IA o con Claude (`LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY`). En el plan
-gratuito los datos se borran en cada despliegue o reinicio y el servicio se duerme si nadie lo usa.
+**Publicada en internet (Render), privada con usuario y contraseña:** `render.yaml` deja el despliegue
+listo ("New +" → "Blueprint"). Render te pide el usuario, la contraseña (`BASIC_AUTH_USER`,
+`BASIC_AUTH_PASSWORD`) y la clave de Anthropic. Allí no hay Ollama: usa Claude Haiku; sin clave, funciona con
+reglas. En el plan gratuito los datos se borran en cada despliegue o reinicio y el servicio se duerme si nadie
+lo usa (el primer acceso tarda un poco).
 
 ## Tests
 

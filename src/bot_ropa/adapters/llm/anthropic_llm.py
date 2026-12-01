@@ -52,6 +52,10 @@ class AnthropicClient:
             raise LLMUnavailable("La IA no está disponible ahora mismo") from exc
         except anthropic.APIConnectionError as exc:
             raise LLMUnavailable("No se puede conectar con la IA") from exc
+        except TypeError as exc:  # el SDK no encuentra ninguna clave configurada
+            if "authentication" not in str(exc).lower():
+                raise
+            raise LLMUnavailable("Falta configurar la clave de Anthropic (ANTHROPIC_API_KEY)") from exc
 
         if response.stop_reason == "refusal":
             raise LLMUnavailable("La IA no ha podido responder a esta petición")

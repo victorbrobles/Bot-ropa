@@ -200,3 +200,10 @@ def test_endpoint_without_ai_uses_rules(tmp_path):
     add(c, {"name": "Camiseta", "base_type": "camiseta", "colors": [{"name": "blanco", "palette_id": "blanco"}]})
     res = c.post("/api/outfit/wardrobe", json=BODY).json()["wardrobe_outfit"]
     assert res["source"] == "reglas" and res["notice"] is None
+
+
+def test_anthropic_without_key_falls_back(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    with pytest.raises(LLMUnavailable, match="ANTHROPIC_API_KEY"):
+        asyncio.run(AnthropicClient().complete_json("s", "u", AI_SCHEMA))

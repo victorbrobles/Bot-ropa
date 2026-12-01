@@ -1,8 +1,8 @@
 # Despliegue en Render (https://render.com): "New +" → "Blueprint" → elige este repositorio.
 #
 # Importante:
-# - En Render la app NO puede usar el Ollama de tu PC. Por defecto va sin IA (reglas);
-#   para IA en la nube, pon LLM_PROVIDER=anthropic y ANTHROPIC_API_KEY en el panel.
+# - En Render la app NO puede usar el Ollama de tu PC: usa Claude Haiku (de pago por uso, muy
+#   barato). Render te pedirá ANTHROPIC_API_KEY; sin ella, la app funciona solo con reglas.
 # - En el plan gratuito el disco no es persistente: la base de datos SQLite y las fotos
 #   se BORRAN en cada despliegue o reinicio. Sirve para enseñarla, no para usarla de verdad.
 #   Para conservar datos hace falta un disco persistente (de pago) o una base de datos externa.
@@ -20,7 +20,11 @@ services:
       - key: WEATHER_PROVIDER
         value: open_meteo
       - key: LLM_PROVIDER
-        value: none
+        value: anthropic  # Claude por API (Ollama no está disponible en Render)
+      - key: ANTHROPIC_MODEL
+        value: claude-haiku-5-5
+      - key: AI_DAILY_LIMIT
+        value: "40"
       - key: SECURE_COOKIES
         value: "true"
       # Acceso privado: Render te pedirá el usuario y la contraseña al crear el servicio
@@ -30,4 +34,4 @@ services:
       - key: BASIC_AUTH_PASSWORD
         sync: false
       - key: ANTHROPIC_API_KEY
-        sync: false  # solo si usas LLM_PROVIDER=anthropic
+        sync: false  # tu clave de https://console.anthropic.com (no se guarda en el repositorio)
