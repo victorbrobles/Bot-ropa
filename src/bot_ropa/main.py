@@ -91,6 +91,10 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     from .adapters.weather.reverse import ATTRIBUTION as REVERSE_ATTRIBUTION
     app.state.reverse_attribution = REVERSE_ATTRIBUTION
     app.state.secure_cookies = settings.secure_cookies
+    if settings.basic_auth_user and settings.basic_auth_password:
+        from .adapters.web.auth import BasicAuthMiddleware
+        app.add_middleware(BasicAuthMiddleware, username=settings.basic_auth_user,
+                           password=settings.basic_auth_password)
     app.include_router(router)
     app.include_router(wardrobe_api.router)
     app.include_router(explore_api.router)

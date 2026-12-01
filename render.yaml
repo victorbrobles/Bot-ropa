@@ -23,5 +23,11 @@ services:
         value: none
       - key: SECURE_COOKIES
         value: "true"
+      # Acceso privado: Render te pedirá el usuario y la contraseña al crear el servicio
+      # (no se guardan en el repositorio).
+      - key: BASIC_AUTH_USER
+        sync: false
+      - key: BASIC_AUTH_PASSWORD
+        sync: false
       - key: ANTHROPIC_API_KEY
-        sync: false  # si la usas, Render te la pedirá (no se guarda en el repositorio)
+        sync: false  # solo si usas LLM_PROVIDER=anthropic

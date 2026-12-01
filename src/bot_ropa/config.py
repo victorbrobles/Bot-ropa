@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     photos_dir: str = "data/photos"
     secure_cookies: bool = False  # True en producción (HTTPS)
 
+    # Acceso privado con usuario y contraseña (si se definen ambos)
+    basic_auth_user: str | None = None
+    basic_auth_password: str | None = None
+
     # IA (opcional). none: solo reglas · ollama: gratis en tu PC · anthropic: Claude por API (de pago)
     llm_provider: Literal["none", "ollama", "anthropic"] = "none"
     ollama_url: str = "http://localhost:11434"
