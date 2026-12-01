@@ -68,5 +68,32 @@ class WikipediaClient:
             title=data.get("title", title), description=data.get("description") or "",
             extract=data["extract"][:1500], url=data.get("content_urls", {}).get("desktop", {}).get("page", ""), lang=lang)
 
+    async def entity(self, name: str) -> KnowledgeSummary | None:
+        """Wikidata: fichas de muchas más personas y marcas que Wikipedia (con descripción corta)."""
+        from ...domain.enrichment import name_variants
+        for variant in name_variants(name):
+            try:
+                res = await self._client.get("https://www.wikidata.org/w/api.php", params={
+                    "action": "wbsearchentities", "search": variant, "language": "es", "uselang": "es",
+                    "type": "item", "limit": 7, "format": "json"})
+                res.raise_for_status()
+                hits = res.json().get("search", [])
+            except (httpx.HTTPError, ValueError) as exc:
+                log.info("Wikidata no responde: %s", exc)
+                return None
+            for hit in hits:
+                label = hit.get("label") or ""
+                aliases = [a for a in (hit.get("aliases") or []) if isinstance(a, str)]
+                match = hit.get("match", {}).get("text", "")
+                matched = next((t for t in [label, match, *aliases] if t
+                                and any(matches(v, t) for v in name_variants(name))), None)
+                description = hit.get("description") or ""
+                if matched and description:
+                    # Título = el nombre con el que ha coincidido (puede ser un alias como «byCalitos»).
+                    extra = f" ({label})" if label and label != matched else ""
+                    return KnowledgeSummary(matched, description, f"{matched}{extra}: {description}",
+                                            f"https://www.wikidata.org/wiki/{hit['id']}", "wikidata")
+        return None
+
     async def aclose(self):
         await self._client.aclose()

@@ -37,6 +37,9 @@ class FakeKnowledge:
         self.calls.append((name, hint))
         return self.summary
 
+    async def entity(self, name):
+        return None
+
 
 class FakeLLM:
     name, model = "fake", "fake"
@@ -201,3 +204,57 @@ def test_site_without_fashion_content_is_rejected():
     page = ProductInfo(url="https://emestudios.com", name="Eme Studios", description="Estudio de grabación en Memphis")
     e = asyncio.run(ai_service(None, None, FakeSites({"https://emestudios.com": page})).enrich("u", "brand", "eme studios"))
     assert not e.found
+
+
+# ------------------------------------------------------------------ personas
+from bot_ropa.domain.enrichment import name_variants
+
+
+class WikidataOnly:
+    """Sin artículo en Wikipedia, pero con ficha en Wikidata (caso habitual de influencers)."""
+
+    def __init__(self):
+        self.entity_calls = []
+
+    async def lookup(self, name, hint=""):
+        return None
+
+    async def entity(self, name):
+        self.entity_calls.append(name)
+        if name == "by Calitos":
+            return KnowledgeSummary("byCalitos", "youtuber e influencer español de moda",
+                                    "byCalitos: youtuber e influencer español de moda", "https://www.wikidata.org/wiki/Q1", "wikidata")
+        return None
+
+
+def test_name_variants_for_handles():
+    assert name_variants("byCalitos") == ["byCalitos", "by Calitos", "Calitos"]
+    assert name_variants("@maria_pombo") == ["@maria_pombo", "maria pombo"]
+
+
+def test_person_found_in_wikidata_via_variant():
+    kb = WikidataOnly()
+    e = asyncio.run(ai_service(None, kb, None).enrich("u", "icon", "byCalitos"))
+    assert e.found and e.source == "wikidata" and "youtuber" in e.description
+    assert "by Calitos" in kb.entity_calls
+
+
+def test_person_from_pasted_link_must_mention_them():
+    page = ProductInfo(url="https://www.youtube.com/@bycalitos", name="byCalitos - YouTube",
+                       description="Vídeos de moda masculina, outfits y hauls")
+    sites = FakeSites({"https://www.youtube.com/@bycalitos": page,
+                       "https://otra.example": ProductInfo(url="https://otra.example", name="Recetas", description="Cocina")})
+    s = ai_service(None, None, sites)
+    assert asyncio.run(s.enrich("u", "icon", "byCalitos", url="https://www.youtube.com/@bycalitos")).found
+    assert not asyncio.run(s.enrich("u", "icon", "byCalitos", url="https://otra.example")).found
+
+
+def test_wikidata_adapter_matches_label_and_aliases():
+    def handler(req):
+        return httpx.Response(200, json={"search": [
+            {"id": "Q9", "label": "Otra persona", "description": "pintor", "aliases": []},
+            {"id": "Q1", "label": "Carlos Pérez", "description": "youtuber español", "aliases": ["byCalitos"]}]})
+    client = WikipediaClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    s = asyncio.run(client.entity("byCalitos"))
+    assert s and s.description == "youtuber español" and s.lang == "wikidata"
+    assert s.title == "byCalitos" and "Carlos Pérez" in s.extract  # el alias permite validarlo después

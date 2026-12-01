@@ -146,7 +146,8 @@ funciones con IA.
 - **Mi estilo** tiene un campo de inspiraciones en texto libre que la IA tiene en cuenta.
 - **Marcas y personas añadidas a mano:** se buscan pruebas reales: primero la web oficial probable de la
   marca (`nombre.com`, `nombre.es`…, solo si el título coincide y habla de ropa), luego Wikipedia (solo si el
-  artículo es de verdad sobre eso) o la web que pegue el usuario. Después la IA las clasifica: qué son,
+  artículo es de verdad sobre eso), Wikidata (fichas cortas que cubren a muchos más influencers, probando
+  variantes de nombres de usuario como «byCalitos» → «by Calitos») o el enlace que pegue el usuario. Después la IA las clasifica: qué son,
   estilos, precio y si son sostenibles. Sin IA, se clasifican por palabras clave. A partir de ahí cuentan
   para tu afinidad de estilo, las marcas recomendadas («Si te gusta…»), los enlaces de compra y las
   instrucciones que recibe la IA. Los resultados se comparten en caché 90 días.
@@ -158,6 +159,28 @@ funciones con IA.
 Cuando el navegador da tu ubicación, la app muestra el nombre de la zona («Madrid») gracias a Nominatim de
 OpenStreetMap (gratis; atribución «© OpenStreetMap contributors»). Para respetar su política de uso, guarda
 el nombre por zona (~1 km) y hace como mucho una petición por segundo.
+
+## Verla en el móvil
+
+**Para probar con tu Ollama (recomendado mientras desarrollas):** la app sigue en tu PC y la abres desde el
+móvil con un túnel HTTPS gratuito de Cloudflare. Con HTTPS funciona también la ubicación del móvil.
+
+```powershell
+winget install --id Cloudflare.cloudflared      # solo la primera vez
+uvicorn bot_ropa.main:app --app-dir src          # en una ventana
+cloudflared tunnel --url http://localhost:8000   # en otra: te da https://xxxx.trycloudflare.com
+```
+
+Abre en el móvil la dirección `https://….trycloudflare.com` que te muestre. Ten en cuenta que funciona
+mientras el PC esté encendido, que la dirección cambia cada vez y que cualquiera que la tenga puede
+entrar: no la compartas.
+
+**En la misma wifi, sin túnel:** `uvicorn bot_ropa.main:app --app-dir src --host 0.0.0.0` y abre
+`http://IP-de-tu-PC:8000`. El móvil no dará la ubicación (exige HTTPS), pero puedes escribir tu ciudad.
+
+**Publicada en internet (Render):** `render.yaml` deja el despliegue listo ("New +" → "Blueprint").
+En Render no hay Ollama: va sin IA o con Claude (`LLM_PROVIDER=anthropic` + `ANTHROPIC_API_KEY`). En el plan
+gratuito los datos se borran en cada despliegue o reinicio y el servicio se duerme si nadie lo usa.
 
 ## Tests
 

@@ -795,3 +795,5 @@ input[type="range"] { width: 100%; accent-color: var(--primary); height: 28px; }
 .spinner.tiny { display: inline-block; width: 12px; height: 12px; border-width: 2px; vertical-align: -1px; }
 .small-seg button { min-height: 32px; padding: 0 12px; font-size: 0.85rem; }
 .loc-attr { font-size: 0.7rem; color: var(--muted); opacity: 0.8; }
+.es-tag { display: inline-grid; place-items: center; padding: 1px 5px; margin-right: 6px; border-radius: 5px; font-size: 0.62rem; font-weight: 700;
+  letter-spacing: 0.04em; color: #fff; background: linear-gradient(180deg, #c8102e 0 28%, #f6c700 28% 72%, #c8102e 72%); text-shadow: 0 1px 1px rgba(0,0,0,0.45); }

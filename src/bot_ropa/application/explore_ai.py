@@ -12,8 +12,8 @@ from datetime import datetime, timezone
 from dataclasses import asdict
 
 from ..domain.enrichment import (
-    ENRICH_SCHEMA, Enriched, Evidence, _norm, enrich_prompt, from_catalog, keyword_classify, site_candidates,
-    site_is_relevant, validate_enrichment, wiki_is_relevant,
+    ENRICH_SCHEMA, Enriched, Evidence, _norm, enrich_prompt, from_catalog, keyword_classify, name_variants,
+    person_page_is_relevant, site_candidates, site_is_relevant, validate_enrichment, wiki_is_relevant,
 )
 from ..domain.explore import GARMENTS, BasePiece, InvalidProfile
 from ..domain.explore_ai import (
@@ -191,9 +191,9 @@ class ExploreAIService:
 
     async def _find_evidence(self, kind: str, name: str, url: str | None) -> Evidence | None:
         import asyncio
-        # 1. La web que nos da el usuario (se confía en ella, pero tiene que ser de moda).
+        # 1. La web que nos da el usuario (de una marca: que sea de moda; de una persona: que hable de ella).
         if url and self._sites is not None:
-            ev = await self._read_site(url, name, check_name=False)
+            ev = await self._read_site(url, name, check_name=False, person=kind == "icon")
             if ev:
                 return ev
         # 2. Webs oficiales probables de la marca (nudeproject.com, nude-project.es…), en paralelo.
@@ -201,27 +201,34 @@ class ExploreAIService:
             found = await asyncio.gather(*(self._read_site(u, name) for u in site_candidates(name)))
             if (ev := next((e for e in found if e), None)):
                 return ev
-        # 3. Wikipedia, solo si el artículo es de verdad sobre eso.
+        # 3. Wikipedia (artículo completo) y Wikidata (fichas cortas: cubre a muchos más influencers),
+        #    solo si de verdad son sobre eso. Para nombres de usuario se prueban variantes («by Calitos»).
         if self._knowledge is not None:
-            try:
-                summary = await self._knowledge.lookup(name, "marca de ropa" if kind == "brand" else "")
-            except Exception as exc:  # una web externa nunca debe romper la app
-                log.info("No se ha podido consultar Wikipedia: %s", exc)
-                summary = None
-            if summary:
-                text = f"{summary.description}. {summary.extract}"
-                if wiki_is_relevant(kind, name, summary.title, text):
-                    return Evidence(text[:2000], summary.description or summary.extract.split(". ")[0][:250],
-                                    "wikipedia", summary.url)
+            variants = name_variants(name) if kind == "icon" else [name]
+            for variant in variants:
+                for source in ("lookup", "entity"):
+                    try:
+                        fn = getattr(self._knowledge, source)
+                        summary = await (fn(variant, "marca de ropa" if kind == "brand" else "")
+                                         if source == "lookup" else fn(variant))
+                    except Exception as exc:  # una web externa nunca debe romper la app
+                        log.info("No se ha podido consultar %s: %s", source, exc)
+                        summary = None
+                    if not summary:
+                        continue
+                    text = f"{summary.description}. {summary.extract}"
+                    if wiki_is_relevant(kind, variant, summary.title, text):
+                        return Evidence(text[:2000], summary.description or summary.extract.split(". ")[0][:250],
+                                        "wikidata" if summary.lang == "wikidata" else "wikipedia", summary.url)
         return None
 
-    async def _read_site(self, url: str, name: str, check_name: bool = True) -> Evidence | None:
+    async def _read_site(self, url: str, name: str, check_name: bool = True, person: bool = False) -> Evidence | None:
         try:
             info = await self._sites.read(url)
         except (ProductPageError, Exception) as exc:  # dominio inexistente, bloqueos, etc.
             log.debug("Sin web en %s: %s", url, exc)
             return None
-        if not site_is_relevant(name, info, check_name):
+        if not (person_page_is_relevant(name, info) if person else site_is_relevant(name, info, check_name)):
             return None
         text = " · ".join(filter(None, [info.name, info.description, (info.page_text or "")[:1500]]))
         summary = info.description or info.name or ""

@@ -128,9 +128,11 @@ def validate_enrichment(kind: str, name: str, data: dict, source: str, wiki_url:
 _FASHION = re.compile(r"\b(ropa|moda|prendas?|coleccion|collection|clothing|apparel|fashion|wear|streetwear|"
                       r"camisetas?|t-?shirts?|sudaderas?|hoodies?|zapatillas|sneakers|calzado|footwear|denim|"
                       r"vaqueros|vestidos|textil|tienda|shop|store|marca)\b")
-_PERSON = re.compile(r"\b(naci[oó]|nacida|nacido|born|influencer|instagramer|youtuber|modelo|model|cantante|singer|"
-                     r"rapero|rapper|actor|actriz|actress|presentador|presentadora|empresaria|empresario|disenador|"
-                     r"disenadora|designer|bloguera|blogger|celebrity|personalidad|deportista|futbolista|it girl)\b")
+_PERSON = re.compile(r"\b(naci[oó]|nacida|nacido|born|influencer|instagramer|youtuber|tiktoker|streamer|twitcher|"
+                     r"creador(a)? de contenido|content creator|personalidad de internet|internet personality|"
+                     r"modelo|model|cantante|singer|rapero|rapper|musico|musician|actor|actriz|actress|presentador|"
+                     r"presentadora|empresaria|empresario|disenador|disenadora|designer|bloguera|blogger|celebrity|"
+                     r"personalidad|deportista|futbolista|it girl|socialite|estilista|stylist)\b")
 
 
 def _plain(text: str) -> str:
@@ -189,3 +191,20 @@ class Evidence:
     summary: str  # frase corta para enseñar al usuario
     source: str  # web | wikipedia
     url: str | None
+
+
+def name_variants(name: str) -> list[str]:
+    """Variantes para buscar nombres de usuario: «byCalitos» -> «by Calitos», «Calitos»."""
+    base = " ".join(name.replace("@", " ").replace("_", " ").replace(".", " ").split())
+    spaced = re.sub(r"(?<=[a-záéíóúñ])(?=[A-ZÁÉÍÓÚÑ])", " ", base)  # camelCase -> camel Case
+    out = [name.strip(), base, spaced]
+    words = spaced.split()
+    if len(words) > 1 and words[0].lower() in ("by", "the", "its", "soy", "im", "iam", "official", "real"):
+        out.append(" ".join(words[1:]))
+    return [v for v in dict.fromkeys(out) if len(v) >= 2]
+
+
+def person_page_is_relevant(name: str, info: ProductInfo) -> bool:
+    """Una web, canal o perfil pegado por el usuario: que hable de esa persona."""
+    text = " ".join(filter(None, [info.name, info.description, (info.page_text or "")[:5000]]))
+    return any(_norm(v) and _norm(v) in _norm(text) for v in name_variants(name))

@@ -492,7 +492,8 @@ export const exploreView = {
 
     const styleLabel = (id) => c.styles.find((x) => x.id === id)?.label || id;
     const SOURCE_LABELS = { wikipedia: "📖 Wikipedia", ia: "✨ Según la IA (compruébalo)", "wikipedia+ia": "📖 Wikipedia + ✨ IA",
-      palabras_clave: "📖 Wikipedia", web: "🌐 Su web", "web+ia": "🌐 Su web + ✨ IA", usuario: "✍️ Lo has indicado tú" };
+      palabras_clave: "📖 Wikipedia", web: "🌐 Su web", "web+ia": "🌐 Su web + ✨ IA", wikidata: "📖 Wikidata",
+      "wikidata+ia": "📖 Wikidata + ✨ IA", usuario: "✍️ Lo has indicado tú" };
 
     /** Tarjeta de algo añadido a mano: lo que hemos averiguado y estilos editables. */
     const customCard = (entry, list, rerender, kind) => {
@@ -518,8 +519,9 @@ export const exploreView = {
             h("button", { type: "button", class: "chip-x", "aria-label": `Quitar estilo ${styleLabel(sid)}`,
               onclick: () => { entry.styles = entry.styles.filter((x) => x !== sid); rerender(); } }, "✕"))),
           entry.styles.length < 4 ? addStyle : null),
-        !entry.loading && kind === "brand" && entry.source === "usuario" ? (() => {
-          const url = h("input", { type: "url", placeholder: "¿Conoces su web? Pégala: https://…", "aria-label": `Web de ${entry.name}` });
+        !entry.loading && entry.source === "usuario" ? (() => {
+          const url = h("input", { type: "url", "aria-label": `Enlace de ${entry.name}`,
+            placeholder: kind === "brand" ? "¿Conoces su web? Pégala: https://…" : "¿Tiene web, canal de YouTube…? Pega el enlace: https://…" });
           const go = () => {
             if (!/^https?:\/\//.test(url.value.trim())) return toast("Pega la dirección completa, empezando por https://");
             enrichEntry(kind, entry, rerender, url.value.trim());
@@ -554,7 +556,8 @@ export const exploreView = {
             price: info.price, sustainable: info.sustainable, wiki_url: info.wiki_url,
           });
         } else if (url) {
-          toast("No hemos podido leer esa web (o no parece de moda). Elige tú sus estilos.");
+          toast(kind === "brand" ? "No hemos podido leer esa web (o no parece de moda). Elige tú sus estilos."
+            : "No hemos podido leer ese enlace (Instagram y TikTok no dejan leer sus perfiles). Elige tú su estilo.");
         }
       } catch (err) {
         toast(err.message);
@@ -604,7 +607,7 @@ export const exploreView = {
     renderBrands();
 
     // Referentes: filtros + buscador + chips plegables
-    const ICON_FILTERS = [["todos", "Todos"], ["influencer", "Influencers"], ["famoso", "Famosos"], ["icono", "Iconos"], ["es", "🇪🇸 De España"]];
+    const ICON_FILTERS = [["todos", "Todos"], ["influencer", "Influencers"], ["famoso", "Famosos"], ["icono", "Iconos"], ["es", "De España"]];
     let iconFilter = "todos";
     let iconsOpen = false;
     const iconChips = h("div", { class: "chips" });
@@ -622,7 +625,7 @@ export const exploreView = {
       const visible = q || iconsOpen ? matching : matching.slice(0, Math.max(SHOWN, draft.icons.length));
       iconChips.replaceChildren(...visible.map((i) => {
         const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(draft.icons.includes(i.id)),
-          title: i.styles.map(styleLabel).join(" · ") }, i.spanish ? "🇪🇸 " : "", i.name);
+          title: i.styles.map(styleLabel).join(" · ") }, i.spanish ? h("span", { class: "es-tag", title: "De España" }, "ES") : null, i.name);
         btn.addEventListener("click", () => toggle(draft.icons, i.id, btn));
         return btn;
       }));
