@@ -14,6 +14,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from .style_catalog import BRANDS, ICONS, PRICE_LABELS, STYLES
+from .wardrobe import ProductInfo
 
 PRICES = {"€": 1, "€€": 2, "€€€": 3}
 
@@ -121,3 +122,70 @@ def validate_enrichment(kind: str, name: str, data: dict, source: str, wiki_url:
                     PRICES.get(data.get("price")) if kind == "brand" and known else None,
                     bool(data.get("sustainable")) and kind == "brand" and known,
                     source if known else "usuario", wiki_url=wiki_url)
+
+
+# ------------------------------------------------------------- pruebas reales
+_FASHION = re.compile(r"\b(ropa|moda|prendas?|coleccion|collection|clothing|apparel|fashion|wear|streetwear|"
+                      r"camisetas?|t-?shirts?|sudaderas?|hoodies?|zapatillas|sneakers|calzado|footwear|denim|"
+                      r"vaqueros|vestidos|textil|tienda|shop|store|marca)\b")
+_PERSON = re.compile(r"\b(naci[oó]|nacida|nacido|born|influencer|instagramer|youtuber|modelo|model|cantante|singer|"
+                     r"rapero|rapper|actor|actriz|actress|presentador|presentadora|empresaria|empresario|disenador|"
+                     r"disenadora|designer|bloguera|blogger|celebrity|personalidad|deportista|futbolista|it girl)\b")
+
+
+def _plain(text: str) -> str:
+    text = unicodedata.normalize("NFKD", (text or "").lower())
+    return "".join(c for c in text if not unicodedata.combining(c))
+
+
+def name_matches(name: str, title: str) -> bool:
+    """¿Este título es de lo que buscamos? Exige el nombre completo, no una palabra suelta.
+
+    «Nude Project» NO casa con «HIZAKI Grace Project»; «Zara» NO casa con «Zaragoza»;
+    «Boohooman» sí casa con «boohooMAN | Ropa de hombre»."""
+    words = [_norm(w) for w in re.split(r"[\s|·\-–—:,()]+", title or "") if _norm(w)]
+    joined = "".join(words)
+    target = _norm(name)
+    if not target:
+        return False
+    if target in {joined, *words}:
+        return True
+    tokens = [_norm(w) for w in name.split() if _norm(w)]
+    if len(tokens) > 1 and all(t in words for t in tokens):
+        return True
+    # «nudeproject» dentro de «Nude Project Official Store» (palabras seguidas)
+    for i in range(len(words)):
+        acc = ""
+        for w in words[i:i + 4]:
+            acc += w
+            if acc == target:
+                return True
+    return False
+
+
+def site_candidates(name: str) -> list[str]:
+    """Webs oficiales probables: nudeproject.com, nude-project.com, nudeproject.es…"""
+    words = [_norm(w) for w in name.split() if _norm(w)]
+    slugs = list(dict.fromkeys(["".join(words), "-".join(words)]))
+    return [f"https://{slug}.{tld}" for tld in ("com", "es") for slug in slugs if len(slug) >= 3][:4]
+
+
+def site_is_relevant(name: str, info: ProductInfo, check_name: bool = True) -> bool:
+    text = _plain(" ".join(filter(None, [info.name, info.description, (info.page_text or "")[:20000]])))
+    if check_name and not (name_matches(name, info.name or "") or name_matches(name, info.description or "")):
+        return False
+    return bool(_FASHION.search(text))
+
+
+def wiki_is_relevant(kind: str, name: str, title: str, text: str) -> bool:
+    if not name_matches(name, title):
+        return False
+    return bool((_FASHION if kind == "brand" else _PERSON).search(_plain(text)))
+
+
+@dataclass
+class Evidence:
+    text: str
+    summary: str  # frase corta para enseñar al usuario
+    source: str  # web | wikipedia
+    url: str | None

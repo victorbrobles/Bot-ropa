@@ -492,7 +492,7 @@ export const exploreView = {
 
     const styleLabel = (id) => c.styles.find((x) => x.id === id)?.label || id;
     const SOURCE_LABELS = { wikipedia: "📖 Wikipedia", ia: "✨ Según la IA (compruébalo)", "wikipedia+ia": "📖 Wikipedia + ✨ IA",
-      palabras_clave: "📖 Wikipedia", usuario: "✍️ Lo has indicado tú" };
+      palabras_clave: "📖 Wikipedia", web: "🌐 Su web", "web+ia": "🌐 Su web + ✨ IA", usuario: "✍️ Lo has indicado tú" };
 
     /** Tarjeta de algo añadido a mano: lo que hemos averiguado y estilos editables. */
     const customCard = (entry, list, rerender, kind) => {
@@ -518,8 +518,49 @@ export const exploreView = {
             h("button", { type: "button", class: "chip-x", "aria-label": `Quitar estilo ${styleLabel(sid)}`,
               onclick: () => { entry.styles = entry.styles.filter((x) => x !== sid); rerender(); } }, "✕"))),
           entry.styles.length < 4 ? addStyle : null),
+        !entry.loading && kind === "brand" && entry.source === "usuario" ? (() => {
+          const url = h("input", { type: "url", placeholder: "¿Conoces su web? Pégala: https://…", "aria-label": `Web de ${entry.name}` });
+          const go = () => {
+            if (!/^https?:\/\//.test(url.value.trim())) return toast("Pega la dirección completa, empezando por https://");
+            enrichEntry(kind, entry, rerender, url.value.trim());
+          };
+          url.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } });
+          return h("div", { class: "inline-add" }, url, h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: go }, "Buscar"));
+        })() : null,
         entry.loading ? null : h("p", { class: "muted tiny-text" }, SOURCE_LABELS[entry.source] || "",
-          entry.wiki_url ? h("a", { href: entry.wiki_url, target: "_blank", rel: "noopener noreferrer" }, " · ver ↗") : null));
+          entry.wiki_url ? h("a", { href: entry.wiki_url, target: "_blank", rel: "noopener noreferrer" }, " · ver ↗") : null,
+          " · ", h("button", { type: "button", class: "link-btn tiny-text", onclick: () => {
+            // Empezamos de cero: descarta lo encontrado antes (por si era de otra cosa).
+            Object.assign(entry, { description: "", source: "usuario", styles: [], price: null, sustainable: false, wiki_url: null });
+            enrichEntry(kind, entry, rerender);
+          } }, "↻ Buscar de nuevo")));
+    };
+
+    /** Investiga una entrada (su web, Wikipedia + IA) y la actualiza al llegar la respuesta. */
+    const enrichEntry = async (kind, entry, rerender, url = null, list = null) => {
+      entry.loading = true;
+      rerender();
+      try {
+        const info = await api("/explore/enrich", { method: "POST", body: JSON.stringify({ kind, name: entry.name, url }) });
+        if (info.catalog_id && list) {
+          list.splice(list.indexOf(entry), 1);
+          const target = kind === "brand" ? draft.brands : draft.icons;
+          if (!target.includes(info.catalog_id)) target.push(info.catalog_id);
+          toast(`«${info.name}» ya estaba en la lista: la hemos marcado`);
+        } else if (info.found) {
+          Object.assign(entry, {
+            description: info.description, source: info.source,
+            styles: [...new Set([...entry.styles, ...info.styles.map((x) => x.id)])].slice(0, 4),
+            price: info.price, sustainable: info.sustainable, wiki_url: info.wiki_url,
+          });
+        } else if (url) {
+          toast("No hemos podido leer esa web (o no parece de moda). Elige tú sus estilos.");
+        }
+      } catch (err) {
+        toast(err.message);
+      }
+      delete entry.loading;
+      rerender();
     };
 
     /** Añadir a mano: se investiga (Wikipedia + IA) y se actualiza al llegar la respuesta. */
@@ -527,28 +568,9 @@ export const exploreView = {
       name = name.trim();
       if (name.length < 2) return;
       if (list.some((x) => x.name.toLowerCase() === name.toLowerCase())) return toast("Ya está en tu lista");
-      const entry = { name, styles: extraStyle ? [extraStyle] : [], description: "", source: "usuario", loading: true };
+      const entry = { name, styles: extraStyle ? [extraStyle] : [], description: "", source: "usuario" };
       list.push(entry);
-      rerender();
-      try {
-        const info = await api("/explore/enrich", { method: "POST", body: JSON.stringify({ kind, name }) });
-        if (info.catalog_id) {
-          list.splice(list.indexOf(entry), 1);
-          const target = kind === "brand" ? draft.brands : draft.icons;
-          if (!target.includes(info.catalog_id)) target.push(info.catalog_id);
-          toast(`«${info.name}» ya estaba en la lista: la hemos marcado`);
-        } else {
-          Object.assign(entry, {
-            name: info.name, description: info.description, source: info.found ? info.source : "usuario",
-            styles: [...new Set([...entry.styles, ...info.styles.map((s) => s.id)])].slice(0, 4),
-            price: info.price, sustainable: info.sustainable, wiki_url: info.wiki_url,
-          });
-        }
-      } catch (err) {
-        toast(err.message);
-      }
-      delete entry.loading;
-      rerender();
+      await enrichEntry(kind, entry, rerender, null, list);
     };
 
     // Marcas: buscador + chips plegables

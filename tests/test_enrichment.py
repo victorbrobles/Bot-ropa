@@ -25,7 +25,7 @@ from bot_ropa.ports.knowledge import KnowledgeSummary
 from bot_ropa.ports.llm import LLMResult, LLMUnavailable
 from conftest import FakeProductReader, FakeWeather
 
-BOOHOO = KnowledgeSummary("Boohoo Group", "Empresa británica de moda", "boohooMAN es una tienda online de moda "
+BOOHOO = KnowledgeSummary("boohooMAN", "Marca británica de moda", "boohooMAN es una tienda online de moda "
                           "masculina de bajo coste con ropa urbana y streetwear.", "https://es.wikipedia.org/wiki/Boohoo", "es")
 
 
@@ -76,7 +76,7 @@ def test_enrich_with_wikipedia_and_ai():
     s = service(llm, kb)
     e = asyncio.run(s.enrich("u", "brand", "Boohooman"))
     assert e.found and e.source == "wikipedia+ia" and e.styles == ["streetwear", "casual"] and e.price == 1
-    assert "boohooMAN" in llm.prompts[0]["informacion_de_wikipedia"]
+    assert "boohooMAN" in llm.prompts[0]["informacion_encontrada"]
     assert kb.calls == [("Boohooman", "marca de ropa")]
     # Segunda vez: de la caché, sin volver a buscar ni preguntar
     asyncio.run(s.enrich("otro", "brand", "boohooman"))
@@ -85,7 +85,7 @@ def test_enrich_with_wikipedia_and_ai():
 
 def test_enrich_without_ai_uses_keywords_and_unknowns_stay_unknown():
     e = asyncio.run(service(None, FakeKnowledge(BOOHOO)).enrich("u", "brand", "Boohooman"))
-    assert e.found and e.source == "palabras_clave" and "streetwear" in e.styles and e.price == 1
+    assert e.found and e.source == "wikipedia" and "streetwear" in e.styles and e.price == 1
     nothing = asyncio.run(service(FakeLLM({"known": False, "description": "", "styles": [], "price": "desconocido",
                                            "sustainable": False}), FakeKnowledge()).enrich("u", "icon", "Mi prima Lucía"))
     assert not nothing.found and nothing.styles == []
@@ -111,16 +111,18 @@ def test_wikipedia_adapter():
     def handler(req):
         if "api.php" in req.url.path:
             q = req.url.params["srsearch"]
-            hits = [{"title": "Boohoo Group"}] if "boohoo" in q.lower() else [{"title": "Otra cosa"}]
+            hits = [{"title": "Boohoo"}] if "boohoo" in q.lower() else [{"title": "Otra cosa"}]
             return httpx.Response(200, json={"query": {"search": hits}})
-        return httpx.Response(200, json={"type": "standard", "title": "Boohoo Group", "description": "Empresa",
+        return httpx.Response(200, json={"type": "standard", "title": "Boohoo", "description": "Empresa",
                                          "extract": "Boohoo es una tienda online.",
                                          "content_urls": {"desktop": {"page": "https://es.wikipedia.org/wiki/Boohoo"}}})
     client = WikipediaClient(httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     s = asyncio.run(client.lookup("Boohoo", "marca de ropa"))
-    assert s.title == "Boohoo Group" and s.lang == "es"
+    assert s.title == "Boohoo" and s.lang == "es"
     assert asyncio.run(client.lookup("Inexistente")) is None
-    assert matches("Boohooman", "boohooMAN") and matches("Boohooman", "Boohoo Group")
+    assert matches("Boohooman", "boohooMAN") and matches("Nude Project", "Nude Project Official Store")
+    assert not matches("Boohooman", "Boohoo Group")
+    assert not matches("Nude Project", "HIZAKI Grace Project") and not matches("eme studios", "American Sound Studio")
     assert not matches("Zara", "Zaragoza (ciudad)") and not matches("On", "Ontario")
 
 
@@ -140,3 +142,62 @@ def test_enrich_endpoint(tmp_path):
     cat = c.get("/api/explore/catalog").json()
     assert len(cat["brands"]) >= 100 and len(cat["icons"]) >= 60
     assert any(i["spanish"] and i["kind"] == "influencer" for i in cat["icons"])
+
+
+# ------------------------------------------------------- casos reales de la captura
+from bot_ropa.domain.wardrobe import ProductInfo
+from bot_ropa.ports.wardrobe import ProductPageError
+
+
+class FakeSites:
+    """Webs que «existen»: url -> ProductInfo. El resto da error como un dominio inexistente."""
+
+    def __init__(self, pages):
+        self.pages, self.calls = pages, []
+
+    async def read(self, url):
+        self.calls.append(url)
+        if url not in self.pages:
+            raise ProductPageError("No encontramos esa web.")
+        return self.pages[url]
+
+
+NUDE = ProductInfo(url="https://nudeproject.com", name="Nude Project | Official Store",
+                   description="Nude Project: streetwear brand born in Valencia. Hoodies, t-shirts and more.",
+                   page_text="Shop the new collection of hoodies and sweatpants")
+WRONG_WIKI = KnowledgeSummary("HIZAKI Grace Project", "Proyecto musical",
+                              "HIZAKI Grace Project es el proyecto como solista de HIZAKI guitarrista.", "https://x", "es")
+
+
+def ai_service(llm=None, knowledge=None, sites=None):
+    return ExploreAIService(llm, Profiles(), SqliteWardrobeRepository(":memory:"), SqliteCache(":memory:"),
+                            AIQuota(40), knowledge=knowledge, site_reader=sites)
+
+
+def test_finds_official_site_and_ignores_unrelated_wikipedia():
+    sites = FakeSites({"https://nudeproject.com": NUDE})
+    e = asyncio.run(ai_service(None, FakeKnowledge(WRONG_WIKI), sites).enrich("u", "brand", "nude project"))
+    assert e.found and e.source == "web" and "Valencia" in e.description and "streetwear" in e.styles
+    assert "https://nude-project.com" in sites.calls  # prueba varias webs probables
+
+
+def test_wrong_wikipedia_article_is_never_used():
+    e = asyncio.run(ai_service(None, FakeKnowledge(WRONG_WIKI), FakeSites({})).enrich("u", "brand", "nude project"))
+    assert not e.found and e.description == ""
+
+
+def test_ai_unknown_is_not_overridden_and_user_url_works():
+    unknown = {"known": False, "description": "", "styles": [], "price": "desconocido", "sustainable": False}
+    e = asyncio.run(ai_service(FakeLLM(unknown), FakeKnowledge(WRONG_WIKI), FakeSites({})).enrich("u", "brand", "eme studios"))
+    assert not e.found
+    page = ProductInfo(url="https://www.emestudios.es", name="Inicio", description="Ropa de punto hecha en España",
+                       page_text="Colección otoño: jerséis y cárdigans")
+    sites = FakeSites({"https://www.emestudios.es": page})
+    e = asyncio.run(ai_service(None, None, sites).enrich("u", "brand", "eme studios", url="https://www.emestudios.es"))
+    assert e.found and e.source == "web" and e.wiki_url == "https://www.emestudios.es"
+
+
+def test_site_without_fashion_content_is_rejected():
+    page = ProductInfo(url="https://emestudios.com", name="Eme Studios", description="Estudio de grabación en Memphis")
+    e = asyncio.run(ai_service(None, None, FakeSites({"https://emestudios.com": page})).enrich("u", "brand", "eme studios"))
+    assert not e.found

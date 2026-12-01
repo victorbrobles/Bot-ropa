@@ -78,7 +78,7 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
         app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota)
     app.state.explore_ai = ExploreAIService(
         llm, profile_repo, wardrobe_repo, cache or SqliteCache(settings.database_path), quota,
-        knowledge=knowledge if knowledge is not None else _make_knowledge())
+        knowledge=knowledge if knowledge is not None else _make_knowledge(), site_reader=product_reader)
     app.state.outfits = OutfitsService(
         outfit_repo or SqliteOutfitRepository(settings.database_path), photo_storage, wardrobe_repo)
     if reverse_geocoder is None:

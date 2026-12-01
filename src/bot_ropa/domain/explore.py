@@ -25,7 +25,7 @@ class InvalidProfile(ValueError):
 
 
 # ================================================================== perfil
-SOURCES = ("usuario", "wikipedia", "ia", "wikipedia+ia", "palabras_clave")
+SOURCES = ("usuario", "wikipedia", "ia", "wikipedia+ia", "palabras_clave", "web", "web+ia")
 
 
 def _clean_text(value, limit: int) -> str:

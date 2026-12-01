@@ -155,13 +155,14 @@ class AIArticlesIn(BaseModel):
 class EnrichIn(BaseModel):
     kind: str = Field(pattern="^(brand|icon)$")
     name: str = Field(min_length=2, max_length=60)
+    url: str | None = Field(None, max_length=300, pattern=r"^https?://")
 
 
 @router.post("/enrich")
 async def enrich(body: EnrichIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
     """Investiga una marca o persona añadida a mano (Wikipedia + IA) para saber su estilo."""
     try:
-        e = await ai.enrich(owner, body.kind, body.name)
+        e = await ai.enrich(owner, body.kind, body.name, body.url)
     except InvalidProfile as exc:
         raise HTTPException(422, str(exc)) from exc
     return {"kind": e.kind, "name": e.name, "found": e.found, "description": e.description,

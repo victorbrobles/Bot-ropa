@@ -25,17 +25,8 @@ def _norm(text: str) -> str:
 
 
 def matches(name: str, title: str) -> bool:
-    """¿El título es de lo que buscamos? «Boohoo Group» vale para «Boohooman»; «Zaragoza» no vale para «Zara»."""
-    n = _norm(name)
-    base = title.split("(")[0]
-    candidates = [_norm(base)] + [_norm(w) for w in base.split() if len(_norm(w)) >= 3]
-    for t in candidates:
-        if not n or not t:
-            continue
-        short, long = sorted((n, t), key=len)
-        if short in long and len(short) / len(long) >= 0.6:
-            return True
-    return False
+    from ...domain.enrichment import name_matches
+    return name_matches(name, title.split("(")[0])
 
 
 class WikipediaClient:

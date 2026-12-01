@@ -144,7 +144,9 @@ funciones con IA.
   en el catálogo se marcan como «sugerida por la IA» y se enlazan con una búsqueda, nunca con una URL inventada.
 - **Tendencias del mes:** se generan una vez al mes y se comparten entre todos los usuarios.
 - **Mi estilo** tiene un campo de inspiraciones en texto libre que la IA tiene en cuenta.
-- **Marcas y personas añadidas a mano:** se buscan en Wikipedia (gratis) y la IA las clasifica: qué son,
+- **Marcas y personas añadidas a mano:** se buscan pruebas reales: primero la web oficial probable de la
+  marca (`nombre.com`, `nombre.es`…, solo si el título coincide y habla de ropa), luego Wikipedia (solo si el
+  artículo es de verdad sobre eso) o la web que pegue el usuario. Después la IA las clasifica: qué son,
   estilos, precio y si son sostenibles. Sin IA, se clasifican por palabras clave. A partir de ahí cuentan
   para tu afinidad de estilo, las marcas recomendadas («Si te gusta…»), los enlaces de compra y las
   instrucciones que recibe la IA. Los resultados se comparten en caché 90 días.

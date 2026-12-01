@@ -12,7 +12,8 @@ from datetime import datetime, timezone
 from dataclasses import asdict
 
 from ..domain.enrichment import (
-    ENRICH_SCHEMA, Enriched, _norm, enrich_prompt, from_catalog, keyword_classify, validate_enrichment,
+    ENRICH_SCHEMA, Enriched, Evidence, _norm, enrich_prompt, from_catalog, keyword_classify, site_candidates,
+    site_is_relevant, validate_enrichment, wiki_is_relevant,
 )
 from ..domain.explore import GARMENTS, BasePiece, InvalidProfile
 from ..domain.explore_ai import (
@@ -24,7 +25,7 @@ from ..domain.options import COLORS
 from ..domain.style_catalog import SEASONS, STYLES
 from ..ports.knowledge import KnowledgeSource
 from ..ports.llm import LLMClient, LLMUnavailable
-from ..ports.wardrobe import Cache, ProfileRepository, WardrobeRepository
+from ..ports.wardrobe import Cache, ProductPageError, ProductPageReader, ProfileRepository, WardrobeRepository
 from .ai_quota import AIQuota
 
 log = logging.getLogger(__name__)
@@ -43,9 +44,11 @@ class AIAnswer:
 
 class ExploreAIService:
     def __init__(self, llm: LLMClient | None, profiles: ProfileRepository, wardrobe: WardrobeRepository,
-                 cache: Cache, quota: AIQuota, clock=time.time, knowledge: KnowledgeSource | None = None):
+                 cache: Cache, quota: AIQuota, clock=time.time, knowledge: KnowledgeSource | None = None,
+                 site_reader: ProductPageReader | None = None):
         self._llm = llm
         self._knowledge = knowledge
+        self._sites = site_reader
         self._profiles = profiles
         self._wardrobe = wardrobe
         self._cache = cache
@@ -152,41 +155,74 @@ class ExploreAIService:
                         {"month": f"{MONTHS[now.month - 1]} de {now.year}", "items": items})
 
     # ------------------------------------------------- investigar lo que añades
-    async def enrich(self, owner: str, kind: str, name: str) -> Enriched:
-        """¿Qué es esta marca / quién es esta persona y qué estilo tiene? Se guarda para todos 90 días."""
+    async def enrich(self, owner: str, kind: str, name: str, url: str | None = None) -> Enriched:
+        """¿Qué es esta marca / quién es esta persona y qué estilo tiene?
+
+        Busca pruebas reales (la web oficial de la marca, Wikipedia o la web que indique el usuario) y
+        solo las usa si de verdad hablan de eso. La IA clasifica esas pruebas; sin IA, palabras clave."""
         name = " ".join((name or "").split())[:60]
         if kind not in ("brand", "icon") or len(name) < 2:
             raise InvalidProfile("Escribe el nombre de la marca o la persona")
-        if (known := from_catalog(kind, name)):
+        if not url and (known := from_catalog(kind, name)):
             return known
-        key = f"enrich:{kind}:{_norm(name)}"
-        if (hit := self._cache.get(key, 90 * 24 * HOURS)):
+        key = f"enrich2:{kind}:{_norm(name)}"  # v2: se descartan resultados antiguos poco fiables
+        if not url and (hit := self._cache.get(key, 90 * 24 * HOURS)):
             return Enriched(**hit)
 
-        summary = None
-        if self._knowledge is not None:
-            try:
-                summary = await self._knowledge.lookup(name, "marca de ropa" if kind == "brand" else "")
-            except Exception as exc:  # una web externa nunca debe romper la app
-                log.info("No se ha podido consultar la fuente de conocimiento: %s", exc)
-        text = f"{summary.description}. {summary.extract}" if summary else ""
-        wiki_url = summary.url if summary else None
-
+        evidence = await self._find_evidence(kind, name, url)
         result = None
         if self._llm is not None and self._quota.take(owner):
             try:
                 answer = await self._llm.complete_json(
-                    enrich_prompt(kind), to_prompt(nombre=name, informacion_de_wikipedia=text or None), ENRICH_SCHEMA)
-                result = validate_enrichment(kind, name, answer.data, "wikipedia+ia" if summary else "ia", wiki_url)
+                    enrich_prompt(kind), to_prompt(nombre=name, informacion_encontrada=evidence.text if evidence else None),
+                    ENRICH_SCHEMA)
+                source = f"{evidence.source}+ia" if evidence else "ia"
+                result = validate_enrichment(kind, name, answer.data, source, evidence.url if evidence else None)
             except LLMUnavailable as exc:
                 log.info("IA no disponible para investigar «%s»: %s", name, exc)
-        if (result is None or not result.found) and summary:
-            styles, price, green = keyword_classify(text)
-            first = summary.extract.split(". ")[0][:250]
-            result = Enriched(kind, name, True, summary.description or first, styles,
-                              price if kind == "brand" else None, green and kind == "brand",
-                              "palabras_clave" if styles else "wikipedia", wiki_url=wiki_url)
+        if (result is None or not result.found) and evidence:
+            styles, price, green = keyword_classify(evidence.text)
+            result = Enriched(kind, name, True, evidence.summary, styles, price if kind == "brand" else None,
+                              green and kind == "brand", evidence.source, wiki_url=evidence.url)
         result = result or Enriched(kind, name, False)
         if result.found:
             self._cache.set(key, asdict(result))
         return result
+
+    async def _find_evidence(self, kind: str, name: str, url: str | None) -> Evidence | None:
+        import asyncio
+        # 1. La web que nos da el usuario (se confía en ella, pero tiene que ser de moda).
+        if url and self._sites is not None:
+            ev = await self._read_site(url, name, check_name=False)
+            if ev:
+                return ev
+        # 2. Webs oficiales probables de la marca (nudeproject.com, nude-project.es…), en paralelo.
+        if kind == "brand" and self._sites is not None:
+            found = await asyncio.gather(*(self._read_site(u, name) for u in site_candidates(name)))
+            if (ev := next((e for e in found if e), None)):
+                return ev
+        # 3. Wikipedia, solo si el artículo es de verdad sobre eso.
+        if self._knowledge is not None:
+            try:
+                summary = await self._knowledge.lookup(name, "marca de ropa" if kind == "brand" else "")
+            except Exception as exc:  # una web externa nunca debe romper la app
+                log.info("No se ha podido consultar Wikipedia: %s", exc)
+                summary = None
+            if summary:
+                text = f"{summary.description}. {summary.extract}"
+                if wiki_is_relevant(kind, name, summary.title, text):
+                    return Evidence(text[:2000], summary.description or summary.extract.split(". ")[0][:250],
+                                    "wikipedia", summary.url)
+        return None
+
+    async def _read_site(self, url: str, name: str, check_name: bool = True) -> Evidence | None:
+        try:
+            info = await self._sites.read(url)
+        except (ProductPageError, Exception) as exc:  # dominio inexistente, bloqueos, etc.
+            log.debug("Sin web en %s: %s", url, exc)
+            return None
+        if not site_is_relevant(name, info, check_name):
+            return None
+        text = " · ".join(filter(None, [info.name, info.description, (info.page_text or "")[:1500]]))
+        summary = info.description or info.name or ""
+        return Evidence(text[:2000], summary[:250], "web", info.url)
