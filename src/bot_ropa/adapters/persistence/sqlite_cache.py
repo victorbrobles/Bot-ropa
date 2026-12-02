@@ -1,40 +1,36 @@
-"""Caché de respuestas de la IA en SQLite: misma pregunta, misma respuesta, sin volver a pagar."""
+"""Caché de respuestas de la IA: misma pregunta, misma respuesta, sin volver a pagar."""
 
 from __future__ import annotations
 
 import json
-import sqlite3
-import threading
 import time
 from pathlib import Path
+
+from .db import Database, as_db
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ai_cache (
     key         TEXT PRIMARY KEY,
     data        TEXT NOT NULL,
-    created_at  REAL NOT NULL
-);
+    created_at  DOUBLE PRECISION NOT NULL
+)
 """
 
 
 class SqliteCache:
-    def __init__(self, path: str | Path, clock=time.time):
-        if str(path) != ":memory:":
-            Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(str(path), check_same_thread=False)
-        self._lock = threading.Lock()
+    def __init__(self, db: Database | str | Path, clock=time.time):
+        self._db = as_db(db)
         self._clock = clock
-        with self._lock, self._conn:
-            self._conn.executescript(SCHEMA)
+        self._db.script(SCHEMA)
 
     def get(self, key: str, max_age: float) -> dict | None:
-        with self._lock:
-            row = self._conn.execute("SELECT data, created_at FROM ai_cache WHERE key = ?", (key,)).fetchone()
-        if not row or self._clock() - row[1] > max_age:
+        row = self._db.fetchone("SELECT data, created_at FROM ai_cache WHERE key = ?", (key,))
+        if not row or self._clock() - row["created_at"] > max_age:
             return None
-        return json.loads(row[0])
+        return json.loads(row["data"])
 
     def set(self, key: str, data: dict) -> None:
-        with self._lock, self._conn:
-            self._conn.execute("INSERT OR REPLACE INTO ai_cache VALUES (?, ?, ?)",
-                               (key, json.dumps(data, ensure_ascii=False), self._clock()))
+        self._db.execute(
+            "INSERT INTO ai_cache (key, data, created_at) VALUES (?, ?, ?) "
+            "ON CONFLICT (key) DO UPDATE SET data = excluded.data, created_at = excluded.created_at",
+            (key, json.dumps(data, ensure_ascii=False), self._clock()))

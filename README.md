@@ -184,6 +184,23 @@ listo ("New +" → "Blueprint"). Render te pide el usuario, la contraseña (`BAS
 reglas. En el plan gratuito los datos se borran en cada despliegue o reinicio y el servicio se duerme si nadie
 lo usa (el primer acceso tarda un poco).
 
+## Guardar los datos en Supabase
+
+En Render gratuito el disco se borra a menudo, así que los datos van a [Supabase](https://supabase.com)
+(plan gratuito): **Postgres** para el armario, los outfits, el perfil y la caché de la IA, y **Storage** (bucket
+privado `vestia-fotos`, que la app crea sola) para las fotos. Sin estas variables, la app usa el fichero SQLite
+local y la carpeta `data/photos`, como en tu PC.
+
+| Variable | Dónde se encuentra en Supabase |
+|---|---|
+| `DATABASE_URL` | Botón **Connect** → **Session pooler** (compatible con Render). Sustituye `[YOUR-PASSWORD]` por la contraseña de la base de datos. |
+| `SUPABASE_URL` | **Project Settings → Data API**: la *Project URL* (`https://xxxx.supabase.co`). |
+| `SUPABASE_SERVICE_KEY` | **Project Settings → API Keys**: la clave secreta (*secret* o *service_role*). Solo va en el servidor. |
+
+Con acceso por usuario y contraseña, los datos van ligados a ese usuario: se ven los mismos en el móvil y en
+el PC. Para probar contra un Postgres local:
+`VESTIA_TEST_PG=postgresql://usuario@host:puerto/base pytest tests/test_postgres.py`.
+
 ## Tests
 
 ```bash

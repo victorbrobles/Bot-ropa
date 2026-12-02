@@ -3,9 +3,8 @@
 # Importante:
 # - En Render la app NO puede usar el Ollama de tu PC: usa Claude Haiku (de pago por uso, muy
 #   barato). Render te pedirá ANTHROPIC_API_KEY; sin ella, la app funciona solo con reglas.
-# - En el plan gratuito el disco no es persistente: la base de datos SQLite y las fotos
-#   se BORRAN en cada despliegue o reinicio. Sirve para enseñarla, no para usarla de verdad.
-#   Para conservar datos hace falta un disco persistente (de pago) o una base de datos externa.
+# - El disco de Render gratuito se borra en cada reinicio: los datos y las fotos se guardan en
+#   Supabase (DATABASE_URL, SUPABASE_URL y SUPABASE_SERVICE_KEY). Sin ellas, se perderían.
 services:
   - type: web
     name: vestia
@@ -32,6 +31,13 @@ services:
       - key: BASIC_AUTH_USER
         sync: false
       - key: BASIC_AUTH_PASSWORD
+        sync: false
+      # Supabase: datos (Postgres) y fotos (Storage). Ver README, sección «Guardar los datos en Supabase».
+      - key: DATABASE_URL
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_KEY
         sync: false
       - key: ANTHROPIC_API_KEY
         sync: false  # tu clave de https://console.anthropic.com (no se guarda en el repositorio)

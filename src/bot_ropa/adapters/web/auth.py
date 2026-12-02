@@ -43,6 +43,7 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
             return PlainTextResponse("Demasiados intentos. Prueba más tarde.", status_code=429)
         if self._valid(request.headers.get("authorization", "")):
             self._failures.pop(ip, None)
+            request.state.auth_user = self._user.decode()
             return await call_next(request)
         if request.headers.get("authorization"):
             self._failures[ip].append(now)

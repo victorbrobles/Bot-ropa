@@ -30,7 +30,14 @@ def get_service(request: Request) -> WardrobeService:
 
 
 def get_owner(request: Request, response: Response) -> str:
-    """Usuario anónimo identificado por cookie hasta que haya cuentas de verdad."""
+    """Quién es el usuario.
+
+    Con acceso por usuario y contraseña, sus datos van ligados a ese usuario (los mismos en el móvil
+    y en el PC). Sin login, a una cookie anónima del navegador."""
+    auth_user = getattr(request.state, "auth_user", None)
+    if auth_user:
+        import hashlib
+        return "u_" + hashlib.sha256(auth_user.encode()).hexdigest()[:30]
     uid = request.cookies.get(COOKIE)
     if not uid or not _UID.match(uid):
         uid = secrets.token_urlsafe(24)

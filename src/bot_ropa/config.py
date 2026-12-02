@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     link_reads_daily_limit: int = 60  # enlaces de producto que cada usuario puede leer al día
     database_path: str = "data/vestia.db"
     photos_dir: str = "data/photos"
+    # Producción con Supabase: Postgres para los datos y Storage para las fotos
+    database_url: str | None = None  # postgresql://... (si no, se usa el fichero SQLite de database_path)
+    supabase_url: str | None = None  # https://<proyecto>.supabase.co
+    supabase_service_key: str | None = None  # clave secreta (service_role): solo en el servidor
+    supabase_bucket: str = "vestia-fotos"
     secure_cookies: bool = False  # True en producción (HTTPS)
 
     # Acceso privado con usuario y contraseña (si se definen ambos)

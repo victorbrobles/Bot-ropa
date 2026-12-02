@@ -62,25 +62,26 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.state.recommend_outfit = RecommendOutfit(cached)
     app.state.geocoder = geocoder
     app.state.attribution = attribution or ""
-    wardrobe_repo = wardrobe_repo or SqliteWardrobeRepository(settings.database_path)
-    photo_storage = photo_storage or LocalPhotoStorage(settings.photos_dir)
+    db = _make_database(settings)  # SQLite en local; Postgres (Supabase) si hay DATABASE_URL
+    wardrobe_repo = wardrobe_repo or SqliteWardrobeRepository(db)
+    photo_storage = photo_storage or _make_photo_storage(settings)
     app.state.wardrobe = WardrobeService(
         product_reader,
         wardrobe_repo,
         photo_storage,
         daily_link_limit=settings.link_reads_daily_limit,
     )
-    profile_repo = profile_repo or SqliteProfileRepository(settings.database_path)
+    profile_repo = profile_repo or SqliteProfileRepository(db)
     app.state.explore = ExploreService(profile_repo, wardrobe_repo)
     llm = (llm if llm is not None else _make_llm(settings)) or None
     quota = AIQuota(settings.ai_daily_limit)  # un único límite diario para todas las funciones con IA
     app.state.wardrobe_outfit = WardrobeOutfitService(
         app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota)
     app.state.explore_ai = ExploreAIService(
-        llm, profile_repo, wardrobe_repo, cache or SqliteCache(settings.database_path), quota,
+        llm, profile_repo, wardrobe_repo, cache or SqliteCache(db), quota,
         knowledge=knowledge if knowledge is not None else _make_knowledge(), site_reader=product_reader)
     app.state.outfits = OutfitsService(
-        outfit_repo or SqliteOutfitRepository(settings.database_path), photo_storage, wardrobe_repo)
+        outfit_repo or SqliteOutfitRepository(db), photo_storage, wardrobe_repo)
     if reverse_geocoder is None:
         if settings.weather_provider == "demo":
             reverse_geocoder = demo.DemoReverseGeocoder()
@@ -101,6 +102,25 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.include_router(outfits_api.router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="web")
     return app
+
+
+_DATABASES: dict[str, object] = {}
+
+
+def _make_database(settings: Settings):
+    """Una sola conexión (o grupo de conexiones) por base de datos para toda la app."""
+    from .adapters.persistence.db import Database
+    url = settings.database_url or settings.database_path
+    if url not in _DATABASES:
+        _DATABASES[url] = Database(url)
+    return _DATABASES[url]
+
+
+def _make_photo_storage(settings: Settings):
+    if settings.supabase_url and settings.supabase_service_key:
+        from .adapters.persistence.supabase_photos import SupabasePhotoStorage
+        return SupabasePhotoStorage(settings.supabase_url, settings.supabase_service_key, settings.supabase_bucket)
+    return LocalPhotoStorage(settings.photos_dir)
 
 
 def _make_knowledge():
