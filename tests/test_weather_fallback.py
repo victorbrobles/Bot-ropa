@@ -125,3 +125,34 @@ def test_diagnostics_endpoint():
     data = TestClient(app).get("/api/diagnostics").json()
     assert data["tiempo"]["ok"] and not data["tiempo_roto"]["ok"] and "429" in data["tiempo_roto"]["error"]
     assert data["tiempo_bien"]["ok"] and data["base_de_datos"]["ok"] and data["nombre_ubicacion"]["ok"]
+
+
+def test_reverse_tries_next_provider_when_one_has_no_answer():
+    class NoName:
+        async def reverse(self, lat, lon):
+            return None
+
+    class Named:
+        async def reverse(self, lat, lon):
+            return Location("Madrid", lat, lon)
+    chain = FallbackChain([("photon", NoName()), ("otro", Named())])
+    assert asyncio.run(chain.reverse(40.4, -3.7)).name == "Madrid"
+    assert asyncio.run(FallbackChain([("photon", NoName())]).reverse(0, 0)) is None
+
+
+def test_photon_reverse_uses_radius_and_skips_unnamed_results():
+    seen = {}
+
+    def handler(req):
+        seen.update(req.url.params)
+        return httpx.Response(200, json={"features": [
+            {"properties": {"type": "street", "name": "Calle Mayor"}, "geometry": {"coordinates": [0, 0]}},
+            {"properties": {"town": "Alcobendas", "country": "España"}, "geometry": {"coordinates": [0, 0]}}]})
+    p = PhotonClient(client=httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    assert asyncio.run(p.reverse(40.5, -3.6)).name == "Alcobendas" and seen["radius"] == "15"
+
+
+def test_diagnostics_declares_utf8():
+    app = create_app(Settings(weather_provider="demo"), provider=FakeWeather(now=time.time()),
+                     product_reader=FakeProductReader(), llm=False)
+    assert "charset=utf-8" in TestClient(app).get("/api/diagnostics").headers["content-type"]

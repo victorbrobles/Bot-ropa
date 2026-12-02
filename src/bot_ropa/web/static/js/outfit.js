@@ -146,13 +146,24 @@ export const outfitView = {
   /** Pone nombre a la ubicación del GPS ("Madrid") sin volver a pedir el tiempo. */
   async nameOrigin() {
     const o = this.origin;
+    let place = null;
     try {
       const res = await api(`/reverse?lat=${o.latitude}&lon=${o.longitude}`);
-      if (!res.location || this.origin !== o) return;
-      Object.assign(o, { name: res.location.name, region: res.location.region, country: res.location.country,
-        attribution: res.attribution });
-      this.renderLocation();
-    } catch { /* si falla, se queda «Tu ubicación actual» */ }
+      if (res.location) place = { ...res.location, attribution: res.attribution };
+    } catch { /* probamos desde el navegador */ }
+    if (!place) {
+      // Último recurso: BigDataCloud, gratuito y pensado para usarse desde el navegador (no desde servidores).
+      try {
+        const r = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${o.latitude}` +
+          `&longitude=${o.longitude}&localityLanguage=es`);
+        const d = await r.json();
+        const name = d.city || d.locality;
+        if (name) place = { name, region: d.principalSubdivision, country: d.countryName, attribution: "Nombre del lugar: BigDataCloud" };
+      } catch { /* si falla, se queda «Tu ubicación actual» */ }
+    }
+    if (!place || this.origin !== o) return;
+    Object.assign(o, { name: place.name, region: place.region, country: place.country, attribution: place.attribution });
+    this.renderLocation();
   },
 
   setOrigin(loc) {

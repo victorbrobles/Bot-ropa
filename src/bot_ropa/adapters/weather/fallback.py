@@ -23,7 +23,7 @@ class FallbackChain:
         self._down_until: dict[str, float] = {}
         self.last_errors: dict[str, str] = {}
 
-    async def _call(self, method: str, *args, **kwargs):
+    async def _call(self, method: str, *args, none_is_miss: bool = False, **kwargs):
         errors = []
         now = self._clock()
         candidates = [p for p in self._providers if self._down_until.get(p[0], 0) <= now] or self._providers
@@ -34,6 +34,10 @@ class FallbackChain:
             try:
                 result = await fn(*args, **kwargs)
                 self._down_until.pop(name, None)
+                if result is None and none_is_miss:
+                    self.last_errors[name] = "sin resultado"
+                    errors.append(f"{name}: sin resultado")
+                    continue  # este no lo sabe: que pruebe el siguiente
                 return result
             except WeatherServiceError as exc:
                 log.warning("%s.%s ha fallado: %s", name, method, exc)
@@ -50,6 +54,6 @@ class FallbackChain:
 
     async def reverse(self, latitude, longitude):
         try:
-            return await self._call("reverse", latitude, longitude)
+            return await self._call("reverse", latitude, longitude, none_is_miss=True)
         except WeatherServiceError:
             return None

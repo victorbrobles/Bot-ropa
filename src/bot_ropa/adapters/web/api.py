@@ -103,7 +103,10 @@ async def diagnostics(request: Request):
     for name, provider in getattr(state.weather_provider, "_providers", []):
         checks.append(check(f"tiempo_{name}", forecast(provider)))
     results = dict(await asyncio.gather(*checks))
-    return {"todo_bien": all(r["ok"] for r in results.values()), **results}
+    from fastapi.responses import JSONResponse
+    # charset explícito: algunos navegadores móviles muestran mal los acentos si falta.
+    return JSONResponse({"todo_bien": all(r["ok"] for r in results.values()), **results},
+                        media_type="application/json; charset=utf-8")
 
 
 @router.get("/health")

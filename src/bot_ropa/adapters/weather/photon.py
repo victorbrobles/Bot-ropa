@@ -39,9 +39,12 @@ class PhotonClient:
         return [loc for loc in out if loc.name][:limit]
 
     async def reverse(self, latitude: float, longitude: float) -> Location | None:
-        features = await self._get("/reverse", {"lat": latitude, "lon": longitude, "limit": 1})
-        if not features:
-            return None
-        p = features[0].get("properties", {})
-        name = p.get("city") or p.get("town") or p.get("village") or p.get("county") or p.get("name")
-        return Location(name, latitude, longitude, p.get("state"), p.get("country")) if name else None
+        # Radio amplio (km) y varios resultados: el punto exacto puede no tener nada cerca.
+        features = await self._get("/reverse", {"lat": latitude, "lon": longitude, "limit": 5, "radius": 15})
+        for f in features:
+            p = f.get("properties", {})
+            name = p.get("city") or p.get("town") or p.get("village") or p.get("county") or (
+                p.get("name") if p.get("type") in PLACE_TYPES else None)
+            if name:
+                return Location(name, latitude, longitude, p.get("state"), p.get("country"))
+        return None
