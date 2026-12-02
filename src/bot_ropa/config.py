@@ -3,6 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,6 +13,8 @@ class Settings(BaseSettings):
     weather_provider: Literal["open_meteo", "demo"] = "open_meteo"
     weather_cache_minutes: int = 30
     open_meteo_api_key: str | None = None  # solo con plan comercial
+    # URL pública de la app: la piden MET Norway y OpenStreetMap como contacto en el User-Agent.
+    app_url: str = Field("", validation_alias=AliasChoices("APP_URL", "RENDER_EXTERNAL_URL"))
 
     # Mi armario
     link_reads_daily_limit: int = 60  # enlaces de producto que cada usuario puede leer al día

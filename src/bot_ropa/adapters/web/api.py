@@ -36,7 +36,8 @@ async def outfit_from_wardrobe(body: OutfitRequestIn, request: Request,
     """El outfit del día con TUS prendas (IA si está activada; si no, reglas)."""
     try:
         prefs = OutfitPreferences(occasion=body.occasion, mood=body.mood, color=body.color, fit=body.fit)
-        plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour)
+        plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour,
+                          timezone=body.timezone)
         _, picked = await service.execute(
             owner, _to_location(body.origin), plan, prefs,
             _to_location(body.destination) if body.destination else None,
@@ -53,6 +54,56 @@ async def outfit_from_wardrobe(body: OutfitRequestIn, request: Request,
         "missing": [{"slot": m.slot, "slot_label": SLOTS[m.slot], "suggestion": m.suggestion} for m in picked.missing],
         "tips": picked.tips, "notice": picked.notice,
     }}
+
+
+@router.get("/diagnostics")
+async def diagnostics(request: Request):
+    """Qué servicios externos funcionan desde el servidor (útil en Render). Protegido por el login."""
+    import asyncio
+    state = request.app.state
+
+    async def check(name, coro):
+        try:
+            result = await asyncio.wait_for(coro, timeout=15)
+            return name, {"ok": True, "detalle": result}
+        except Exception as exc:  # queremos ver cualquier fallo
+            return name, {"ok": False, "error": f"{type(exc).__name__}: {str(exc)[:300]}"}
+
+    async def forecast(provider):
+        fc = await provider.get_forecast(40.4168, -3.7038, 1)
+        return f"{len(fc.hours)} horas, zona {fc.timezone}"
+
+    async def reverse():
+        loc = await state.reverse_geocoder.reverse(40.4168, -3.7038)
+        if loc is None:
+            raise RuntimeError(f"sin nombre; errores: {getattr(state.reverse_geocoder, 'last_errors', {})}")
+        return loc.label
+
+    async def search():
+        return [loc.name for loc in await state.geocoder_raw.search("Madrid", 2)]
+
+    async def database():
+        repo = state.explore._profiles  # cualquier consulta sirve
+        repo.get("diagnostico")
+        db = getattr(repo, "_db", None)
+        return "postgres" if getattr(db, "is_postgres", False) else "sqlite"
+
+    async def photos():
+        storage = state.wardrobe._photos
+        if hasattr(storage, "_ensure_bucket"):
+            await asyncio.to_thread(storage._ensure_bucket)
+        return type(storage).__name__
+
+    async def ai():
+        return state.explore_ai.status
+
+    checks = [check("tiempo", forecast(state.weather_provider)), check("buscador", search()),
+              check("nombre_ubicacion", reverse()), check("base_de_datos", database()),
+              check("fotos", photos()), check("ia", ai())]
+    for name, provider in getattr(state.weather_provider, "_providers", []):
+        checks.append(check(f"tiempo_{name}", forecast(provider)))
+    results = dict(await asyncio.gather(*checks))
+    return {"todo_bien": all(r["ok"] for r in results.values()), **results}
 
 
 @router.get("/health")
@@ -101,7 +152,8 @@ async def outfit(body: OutfitRequestIn, request: Request,
     try:
         prefs = OutfitPreferences(occasion=body.occasion, mood=body.mood,
                                   color=body.color, fit=body.fit)
-        plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour)
+        plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour,
+                          timezone=body.timezone)
         result = await use_case.execute(
             _to_location(body.origin), plan, prefs,
             _to_location(body.destination) if body.destination else None,

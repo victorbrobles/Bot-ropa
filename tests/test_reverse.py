@@ -1,6 +1,8 @@
 import asyncio
 import time
 
+import pytest
+
 import httpx
 from fastapi.testclient import TestClient
 
@@ -25,9 +27,20 @@ def test_nominatim_parses_and_caches_by_zone():
     assert len(calls) == 1
 
 
-def test_nominatim_failures_return_none():
-    geo = NominatimReverseGeocoder(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(500))))
-    assert asyncio.run(geo.reverse(0, 0)) is None
+def test_nominatim_failures_go_to_the_next_provider():
+    from bot_ropa.adapters.weather.fallback import FallbackChain
+    from bot_ropa.domain.weather import Location
+    from bot_ropa.ports.weather import WeatherServiceError
+    geo = NominatimReverseGeocoder(httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(403))))
+    with pytest.raises(WeatherServiceError):
+        asyncio.run(geo.reverse(0, 0))
+
+    class Backup:
+        async def reverse(self, lat, lon):
+            return Location("Madrid", lat, lon)
+    chain = FallbackChain([("nominatim", geo), ("photon", Backup())])
+    assert asyncio.run(chain.reverse(40.4, -3.7)).name == "Madrid"
+    assert asyncio.run(FallbackChain([("nominatim", geo)]).reverse(0, 0)) is None
     village = NominatimReverseGeocoder(httpx.AsyncClient(transport=httpx.MockTransport(
         lambda r: httpx.Response(200, json={"address": {"village": "Valdemorillo", "country": "España"}}))))
     assert asyncio.run(village.reverse(40.5, -4.06)).name == "Valdemorillo"

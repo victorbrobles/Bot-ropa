@@ -243,6 +243,7 @@ export const outfitView = {
       color: p.color,
       fit: p.fit,
       plan_text: (p.planText || "").trim() || null,
+      timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } })(),
     };
   },
 

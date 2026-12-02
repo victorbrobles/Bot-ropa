@@ -16,6 +16,7 @@ import time
 import httpx
 
 from ...domain.weather import Location
+from ...ports.weather import WeatherServiceError
 
 log = logging.getLogger(__name__)
 URL = "https://nominatim.openstreetmap.org/reverse"
@@ -24,8 +25,9 @@ ATTRIBUTION = "Nombres de lugares © OpenStreetMap contributors"
 
 
 class NominatimReverseGeocoder:
-    def __init__(self, client: httpx.AsyncClient | None = None, cache_size: int = 5000):
-        self._client = client or httpx.AsyncClient(timeout=8.0, headers=HEADERS)
+    def __init__(self, client: httpx.AsyncClient | None = None, cache_size: int = 5000, contact: str = ""):
+        headers = {"User-Agent": f"Vestia/0.1 (+{contact})"} if contact else HEADERS
+        self._client = client or httpx.AsyncClient(timeout=8.0, headers=headers)
         self._cache: dict[tuple[float, float], Location | None] = {}
         self._max = cache_size
         self._lock = asyncio.Lock()
@@ -46,8 +48,8 @@ class NominatimReverseGeocoder:
                 res.raise_for_status()
                 address = res.json().get("address") or {}
             except (httpx.HTTPError, ValueError) as exc:
-                log.info("Nominatim no responde: %s", exc)
-                return None
+                # Nominatim bloquea a menudo las IPs de servidores en la nube: que pruebe el siguiente.
+                raise WeatherServiceError(f"Nominatim no responde: {exc}") from exc
         name = next((address[k] for k in ("city", "town", "village", "municipality", "county") if address.get(k)), None)
         location = Location(name, latitude, longitude, address.get("state") or address.get("province"),
                             address.get("country")) if name else None

@@ -201,6 +201,20 @@ Con acceso por usuario y contraseña, los datos van ligados a ese usuario: se ve
 el PC. Para probar contra un Postgres local:
 `VESTIA_TEST_PG=postgresql://usuario@host:puerto/base pytest tests/test_postgres.py`.
 
+## Servicios externos y respaldos
+
+En hostings gratuitos (Render) las IPs se comparten con muchas apps, y los servicios gratuitos que limitan por
+IP (Open-Meteo) o bloquean IPs de la nube (Nominatim) pueden fallar. Por eso cada uno tiene respaldo:
+
+| Para qué | Principal | Respaldo |
+|---|---|---|
+| Previsión del tiempo | Open-Meteo | **MET Norway** (gratis, permite uso comercial, CC BY 4.0) |
+| Buscar ciudades | Open-Meteo | Photon (Komoot, OpenStreetMap) |
+| Nombre de tu ubicación | Nominatim (OpenStreetMap) | Photon |
+
+Un servicio que falla se aparta 10 minutos. MET Norway da las horas en UTC: la app usa la zona horaria del
+navegador. **`/api/diagnostics`** dice qué servicio funciona y cuál falla (y por qué) desde el servidor.
+
 ## Tests
 
 ```bash

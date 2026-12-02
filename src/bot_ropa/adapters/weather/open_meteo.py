@@ -40,10 +40,15 @@ class OpenMeteoClient:
             params = {**params, "apikey": self._api_key}
         try:
             response = await self._client.get(url, params=params)
-            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise WeatherServiceError(f"Open-Meteo no responde: {exc!r}") from exc
+        if response.status_code >= 400:
+            # p. ej. 429 si se supera el límite gratuito (por IP: en hostings compartidos pasa a menudo)
+            raise WeatherServiceError(f"Open-Meteo respondió {response.status_code}: {response.text[:150]}")
+        try:
             return response.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            raise WeatherServiceError(f"Open-Meteo no responde: {exc}") from exc
+        except ValueError as exc:
+            raise WeatherServiceError("Open-Meteo devolvió una respuesta no válida") from exc
 
     async def get_forecast(self, latitude: float, longitude: float, days: int = 3) -> Forecast:
         data = await self._get(self._forecast_url, {

@@ -23,4 +23,5 @@ class OutfitRequestIn(BaseModel):
     mood: str | None = None
     color: str | None = None
     fit: str = "cualquiera"
-    plan_text: str | None = Field(None, max_length=300)  # "cena con amigos y luego cine"
+    plan_text: str | None = Field(None, max_length=300)
+    timezone: str | None = Field(None, max_length=60, pattern=r"^[A-Za-z_]+(/[A-Za-z0-9_+\-]+)*$")  # "cena con amigos y luego cine"

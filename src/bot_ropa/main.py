@@ -41,9 +41,15 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
             provider = demo.DemoWeatherProvider()
             attribution = attribution or demo.ATTRIBUTION
         else:
+            # Open-Meteo y, si falla (p. ej. límite por IP en hostings compartidos), MET Norway.
+            from .adapters.weather.fallback import FallbackChain
+            from .adapters.weather.met_norway import MetNorwayClient
+            from .adapters.weather.photon import PhotonClient
             client = open_meteo.OpenMeteoClient(api_key=settings.open_meteo_api_key)
-            provider = client
-            attribution = attribution or open_meteo.ATTRIBUTION
+            photon = PhotonClient(settings.app_url)
+            provider = FallbackChain([("open-meteo", client), ("met-norway", MetNorwayClient(settings.app_url or "https://render.com"))])
+            geocoder = geocoder or FallbackChain([("open-meteo", client), ("photon", photon)])
+            attribution = attribution or "Datos meteorológicos: Open-Meteo.com y MET Norway (CC BY 4.0)"
     geocoder = geocoder or provider
 
     own_reader = product_reader is None
@@ -86,9 +92,15 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
         if settings.weather_provider == "demo":
             reverse_geocoder = demo.DemoReverseGeocoder()
         else:
+            from .adapters.weather.fallback import FallbackChain
+            from .adapters.weather.photon import PhotonClient
             from .adapters.weather.reverse import NominatimReverseGeocoder
-            reverse_geocoder = NominatimReverseGeocoder()
+            reverse_geocoder = FallbackChain([("nominatim", NominatimReverseGeocoder(contact=settings.app_url)),
+                                              ("photon", PhotonClient(settings.app_url))])
     app.state.reverse_geocoder = reverse_geocoder
+    app.state.weather_provider = provider
+    app.state.geocoder_raw = geocoder
+    app.state.settings = settings
     from .adapters.weather.reverse import ATTRIBUTION as REVERSE_ATTRIBUTION
     app.state.reverse_attribution = REVERSE_ATTRIBUTION
     app.state.secure_cookies = settings.secure_cookies

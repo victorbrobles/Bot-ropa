@@ -24,6 +24,7 @@ class OutingPlan:
     hours: int = 8
     day_offset: int = 0  # 0 = hoy, 1 = mañana
     start_hour: int | None = None  # hora local de salida; None = ahora
+    timezone: str | None = None  # zona horaria del navegador (para proveedores que dan horas en UTC)
 
     def __post_init__(self):
         if not 1 <= self.hours <= MAX_HOURS:
@@ -67,6 +68,7 @@ class RecommendOutfit:
         forecasts = await asyncio.gather(*(
             self._weather.get_forecast(loc.latitude, loc.longitude, days=3) for loc in locations
         ))
+        forecasts = [_localize(fc, plan.timezone, self._clock()) for fc in forecasts]
         start_ts = self._start_ts(forecasts[0], plan)
         end_ts = start_ts + plan.hours * 3600
 
@@ -93,6 +95,20 @@ class RecommendOutfit:
         offset = forecast.utc_offset_seconds
         local_midnight = (now + offset) // 86400 * 86400 - offset
         return local_midnight + plan.day_offset * 86400 + plan.start_hour * 3600
+
+
+def _localize(forecast: Forecast, tz_name: str | None, now: float) -> Forecast:
+    """Si el proveedor da horas en UTC (MET Norway), aplica la zona horaria del navegador."""
+    if forecast.timezone != "UTC" or not tz_name:
+        return forecast
+    from dataclasses import replace
+    from datetime import datetime
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    try:
+        offset = datetime.fromtimestamp(now, ZoneInfo(tz_name)).utcoffset()
+    except (ZoneInfoNotFoundError, ValueError):
+        return forecast
+    return replace(forecast, timezone=tz_name, utc_offset_seconds=int(offset.total_seconds()))
 
 
 def _destination_tip(origin: PlaceWeather, dest: PlaceWeather) -> str:
