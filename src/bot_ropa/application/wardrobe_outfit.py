@@ -11,7 +11,7 @@ from ..domain.wardrobe_picker import WardrobeOutfit, build_prompt, candidates, r
 from ..domain.weather import Location
 from ..ports.llm import LLMClient, LLMUnavailable
 from ..ports.wardrobe import ProfileRepository, WardrobeRepository
-from .ai_quota import AIQuota
+from .ai_quota import STATS, AIQuota
 from .recommend_outfit import OutingPlan, OutfitResult, RecommendOutfit
 
 log = logging.getLogger(__name__)
@@ -45,12 +45,14 @@ class WardrobeOutfitService:
                                    self._style(owner), plan.hours)
         try:
             answer = await self._llm.complete_json(AI_SYSTEM, prompt, AI_SCHEMA)
+            STATS.record(answer)
             picked = validate_ai(answer.data, ids, result.outfit, fallback, answer.model, answer.cost_usd)
             log.info("IA %s: %s tokens entrada, %s salida, %.5f $", answer.model,
                      answer.input_tokens, answer.output_tokens, answer.cost_usd)
             return result, picked
         except (LLMUnavailable, ValueError) as exc:
             log.warning("IA no disponible, se usan las reglas: %s", exc)
+            STATS.fallback(str(exc))
             fallback.notice = f"La IA no está disponible ({exc}). Esta selección la han hecho las reglas."
             return result, fallback
 

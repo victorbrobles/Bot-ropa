@@ -99,6 +99,7 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
                                               ("photon", PhotonClient(settings.app_url))])
     app.state.reverse_geocoder = reverse_geocoder
     app.state.weather_provider = provider
+    app.state.llm = llm
     app.state.geocoder_raw = geocoder
     app.state.settings = settings
     from .adapters.weather.reverse import ATTRIBUTION as REVERSE_ATTRIBUTION

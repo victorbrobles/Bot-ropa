@@ -157,3 +157,23 @@ def test_diagnostics_declares_utf8():
     app = create_app(Settings(weather_provider="demo"), provider=FakeWeather(now=time.time()),
                      product_reader=FakeProductReader(), llm=False)
     assert "charset=utf-8" in TestClient(app).get("/api/diagnostics").headers["content-type"]
+
+
+def test_diagnostics_ai_usage_and_probe():
+    from bot_ropa.ports.llm import LLMResult
+
+    class TinyLLM:
+        name, model = "fake", "fake-model"
+
+        async def complete_json(self, system, user, schema, images=None):
+            return LLMResult({"ok": True}, "fake-model", 20, 3, 0.000004)
+    app = create_app(Settings(weather_provider="demo"), provider=FakeWeather(now=time.time()),
+                     product_reader=FakeProductReader(), llm=TinyLLM())
+    c = TestClient(app)
+    data = c.get("/api/diagnostics").json()
+    assert "uso_desde_el_arranque" in data["ia"]["detalle"] and "ia_prueba_real" not in data
+    probe = c.get("/api/diagnostics", params={"probar_ia": "true"}).json()["ia_prueba_real"]
+    assert probe["ok"] and probe["detalle"]["respuesta"] == {"ok": True} and probe["detalle"]["modelo"] == "fake-model"
+    no_ai = create_app(Settings(weather_provider="demo"), provider=FakeWeather(now=time.time()),
+                       product_reader=FakeProductReader(), llm=False)
+    assert not TestClient(no_ai).get("/api/diagnostics", params={"probar_ia": "1"}).json()["ia_prueba_real"]["ok"]

@@ -26,7 +26,7 @@ from ..domain.style_catalog import SEASONS, STYLES
 from ..ports.knowledge import KnowledgeSource
 from ..ports.llm import LLMClient, LLMUnavailable
 from ..ports.wardrobe import Cache, ProductPageError, ProductPageReader, ProfileRepository, WardrobeRepository
-from .ai_quota import AIQuota
+from .ai_quota import STATS, AIQuota
 
 log = logging.getLogger(__name__)
 HOURS = 3600
@@ -68,6 +68,7 @@ class ExploreAIService:
         """Devuelve (datos, origen, modelo, aviso). Datos None => usar reglas."""
         key = f"{cache_key}:{hashlib.sha256(prompt.encode()).hexdigest()[:16]}"
         if not refresh and (hit := self._cache.get(key, max_age)):
+            STATS.cache_hits += 1
             return hit["data"], "cache", hit["model"], None
         if self._llm is None:
             return None, "reglas", None, None
@@ -77,7 +78,9 @@ class ExploreAIService:
             answer = await self._llm.complete_json(system, prompt, schema)
         except LLMUnavailable as exc:
             log.warning("IA no disponible: %s", exc)
+            STATS.fallback(str(exc))
             return None, "reglas", None, f"La IA no está disponible ({exc}). Te mostramos recomendaciones por reglas."
+        STATS.record(answer)
         log.info("IA %s: %s+%s tokens, %.5f $", answer.model, answer.input_tokens, answer.output_tokens, answer.cost_usd)
         self._cache.set(key, {"data": answer.data, "model": answer.model})
         return answer.data, "ia", answer.model, None
@@ -178,7 +181,9 @@ class ExploreAIService:
                     ENRICH_SCHEMA)
                 source = f"{evidence.source}+ia" if evidence else "ia"
                 result = validate_enrichment(kind, name, answer.data, source, evidence.url if evidence else None)
+                STATS.record(answer)
             except LLMUnavailable as exc:
+                STATS.fallback(str(exc))
                 log.info("IA no disponible para investigar «%s»: %s", name, exc)
         if (result is None or not result.found) and evidence:
             styles, price, green = keyword_classify(evidence.text)

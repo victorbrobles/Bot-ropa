@@ -57,7 +57,7 @@ async def outfit_from_wardrobe(body: OutfitRequestIn, request: Request,
 
 
 @router.get("/diagnostics")
-async def diagnostics(request: Request):
+async def diagnostics(request: Request, probar_ia: bool = Query(False)):
     """Qué servicios externos funcionan desde el servidor (útil en Render). Protegido por el login."""
     import asyncio
     state = request.app.state
@@ -95,11 +95,27 @@ async def diagnostics(request: Request):
         return type(storage).__name__
 
     async def ai():
-        return state.explore_ai.status
+        from ...application.ai_quota import STATS
+        return {**state.explore_ai.status, "uso_desde_el_arranque": STATS.as_dict()}
+
+    async def ai_probe():
+        """Llamada real mínima a la IA (cuesta menos de una milésima de céntimo con Haiku)."""
+        llm = state.llm
+        if llm is None:
+            raise RuntimeError("IA desactivada (LLM_PROVIDER)")
+        schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"],
+                  "additionalProperties": False}
+        r = await llm.complete_json("Responde solo con el JSON pedido.", 'Devuelve {"ok": true}', schema)
+        from ...application.ai_quota import STATS
+        STATS.record(r)
+        return {"modelo": r.model, "respuesta": r.data, "tokens": r.input_tokens + r.output_tokens,
+                "coste_usd": r.cost_usd}
 
     checks = [check("tiempo", forecast(state.weather_provider)), check("buscador", search()),
               check("nombre_ubicacion", reverse()), check("base_de_datos", database()),
               check("fotos", photos()), check("ia", ai())]
+    if probar_ia:
+        checks.append(check("ia_prueba_real", ai_probe()))
     for name, provider in getattr(state.weather_provider, "_providers", []):
         checks.append(check(f"tiempo_{name}", forecast(provider)))
     results = dict(await asyncio.gather(*checks))
