@@ -69,3 +69,23 @@ def test_real_check_rejects_loopback():
 def test_blocked_shop_gives_friendly_error():
     with pytest.raises(ProductPageError, match="no deja leer"):
         asyncio.run(reader(lambda r: httpx.Response(403)).read("https://shop.example/p"))
+
+
+
+def test_product_image_from_jsonld_or_open_graph():
+    page = JSONLD_PAGE.replace('"sku":"MZ-42"', '"sku":"MZ-42","image":[{"@type":"ImageObject","url":"/img/jersey.jpg"}]')
+    assert parse_product_page(page, "https://t.example/p/1").image_url == "https://t.example/img/jersey.jpg"
+    og = OG_PAGE.replace("<meta property=\"product:brand\"", "<meta property=\"og:image\" content=\"https://cdn.example/a.webp\"><meta property=\"product:brand\"")
+    assert parse_product_page(og, "https://t.example/p").image_url == "https://cdn.example/a.webp"
+
+
+def test_fetch_image_checks_type_and_host():
+    def handler(req):
+        if req.url.path.endswith(".avif"):
+            return httpx.Response(200, content=b"\x00\x00\x00 ftypavif")
+        return httpx.Response(200, content=b"\xff\xd8\xff\xe0foto")
+    r = reader(handler)
+    photo = asyncio.run(r.fetch_image("https://cdn.shop.example/a.jpg"))
+    assert photo.media_type == "image/jpeg" and photo.data.startswith(b"\xff\xd8")
+    assert asyncio.run(r.fetch_image("https://cdn.shop.example/a.avif")) is None  # formato no admitido
+    assert asyncio.run(r.fetch_image("http://admin.internal/x.jpg")) is None  # red interna: nunca

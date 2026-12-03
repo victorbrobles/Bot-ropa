@@ -56,6 +56,10 @@ def test_brand_skips_sizes_and_origin():
     ("Zapatillas de running", "running"),
     ("Vestido midi de cóctel", "vestido_coctel"),
     ("Pantalón chino", "chinos"),
+    ("Oversized Boxy Embroidered Cross T-Shirt", "camiseta"),
+    ("Long Sleeve T-Shirt", "manga_larga"),
+    ("Graphic tee", "camiseta_estampada"),
+    ("Oxford shirt", "camisa_oxford"),
     ("Algo indescriptible", None),
 ])
 def test_guess_base_type(text, expected):

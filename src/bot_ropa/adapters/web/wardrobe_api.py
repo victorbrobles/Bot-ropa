@@ -123,6 +123,7 @@ async def add_item(
     photos: list[UploadFile] = File(default=[]),
     source: str = Form("foto"),
     confidence: float | None = Form(None),
+    image_url: str | None = Form(None),  # foto de la ficha del producto (si no subes ninguna)
     owner: str = Depends(get_owner),
     service: WardrobeService = Depends(get_service),
 ):
@@ -130,7 +131,12 @@ async def add_item(
         parsed = GarmentDetails.from_dict(json.loads(details))
     except (ValueError, InvalidGarment) as exc:
         raise HTTPException(422, str(exc) if isinstance(exc, InvalidGarment) else "Datos no válidos") from exc
-    item = service.add(owner, parsed, await _read_photos(photos), source, confidence)
+    images = await _read_photos(photos)
+    if not images and image_url and image_url.startswith(("http://", "https://")) and len(image_url) <= 1000:
+        product_photo = await service.product_photo(image_url)
+        if product_photo:
+            images = [product_photo]
+    item = service.add(owner, parsed, images, source, confidence)
     return _item(item)
 
 
@@ -144,6 +150,15 @@ async def update_item(item_id: str, details: dict = Body(...), owner: str = Depe
     except NotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     return _item(item)
+
+
+@router.post("/items/{item_id}/product-photo")
+async def add_product_photo(item_id: str, owner: str = Depends(get_owner),
+                            service: WardrobeService = Depends(get_service)):
+    try:
+        return _item(await service.add_product_photo(owner, item_id))
+    except NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.delete("/items/{item_id}", status_code=204)

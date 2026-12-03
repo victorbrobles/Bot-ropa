@@ -25,6 +25,7 @@ from ...domain.wardrobe import ProductInfo
 from ...ports.wardrobe import ProductPageError
 
 MAX_BYTES = 3 * 1024 * 1024
+MAX_IMAGE_BYTES = 6 * 1024 * 1024
 MAX_REDIRECTS = 4
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; VestiaBot/0.1; ficha de producto)",
@@ -49,7 +50,10 @@ class HttpProductPageReader:
         self._client = client or httpx.AsyncClient(timeout=10.0, headers=HEADERS, follow_redirects=False)
         self._check_host = check_host
 
-    async def read(self, url: str) -> ProductInfo:
+    async def _download(self, url: str, max_bytes: int, headers: dict | None = None):
+        """GET seguro: solo webs públicas (comprobado en cada redirección) y tamaño limitado.
+
+        Devuelve (url_final, código, content-type, cuerpo)."""
         page_url = url
         for _ in range(MAX_REDIRECTS + 1):
             parts = urlsplit(page_url)
@@ -60,30 +64,57 @@ class HttpProductPageReader:
                 raise ProductPageError("Ese enlace no apunta a una web pública.")
             await self._check_host(parts.hostname, port)
             try:
-                async with self._client.stream("GET", page_url) as res:
+                async with self._client.stream("GET", page_url, headers=headers) as res:
                     if res.is_redirect and "location" in res.headers:
                         page_url = urljoin(page_url, res.headers["location"])
                         continue
-                    if res.status_code in (401, 403, 429):
-                        raise ProductPageError("Esa tienda no deja leer su web automáticamente. "
-                                               "Completa los datos a mano o escribe una descripción.")
-                    if res.status_code >= 400:
-                        raise ProductPageError("No hemos podido abrir esa página (¿enlace caducado?).")
-                    if "html" not in res.headers.get("content-type", "html"):
-                        raise ProductPageError("Ese enlace no es una página de producto.")
                     body = bytearray()
-                    async for chunk in res.aiter_bytes():
-                        body.extend(chunk)
-                        if len(body) > MAX_BYTES:
-                            break
-                    text = body.decode(res.encoding or "utf-8", errors="replace")
+                    if res.status_code < 400:
+                        async for chunk in res.aiter_bytes():
+                            body.extend(chunk)
+                            if len(body) > max_bytes:
+                                break
+                    return page_url, res.status_code, res.headers.get("content-type", ""), bytes(body), res.encoding
             except httpx.HTTPError as exc:
                 raise ProductPageError("La web de la tienda no responde.") from exc
-            return parse_product_page(text, page_url)
         raise ProductPageError("Demasiadas redirecciones en ese enlace.")
+
+    async def read(self, url: str) -> ProductInfo:
+        page_url, status, ctype, body, encoding = await self._download(url, MAX_BYTES)
+        if status in (401, 403, 429):
+            raise ProductPageError("Esa tienda no deja leer su web automáticamente. "
+                                   "Completa los datos a mano o escribe una descripción.")
+        if status >= 400:
+            raise ProductPageError("No hemos podido abrir esa página (¿enlace caducado?).")
+        if "html" not in (ctype or "html"):
+            raise ProductPageError("Ese enlace no es una página de producto.")
+        return parse_product_page(body.decode(encoding or "utf-8", errors="replace"), page_url)
+
+    async def fetch_image(self, url: str):
+        """Descarga la foto del producto (JPG, PNG o WebP; máx. 6 MB). None si no se puede."""
+        from ...domain.wardrobe import Photo
+        try:
+            _, status, _, body, _ = await self._download(
+                url, MAX_IMAGE_BYTES, {"Accept": "image/jpeg,image/png,image/webp;q=0.9,*/*;q=0.1"})
+        except ProductPageError:
+            return None
+        if status >= 400 or len(body) > MAX_IMAGE_BYTES:
+            return None
+        media_type = sniff_image(body)
+        return Photo(body, media_type) if media_type else None
 
     async def aclose(self) -> None:
         await self._client.aclose()
+
+
+def sniff_image(data: bytes) -> str | None:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 # ------------------------------------------------------------------ parseo
@@ -111,6 +142,7 @@ def parse_product_page(page: str, url: str) -> ProductInfo:
     if isinstance(offers, list):
         offers = offers[0] if offers else {}
     visible = _clean(_TAGS.sub(" ", page[:600_000]), 40_000)
+    image = _image_url(product.get("image")) or meta.get("og:image") or meta.get("og:image:secure_url")
     return ProductInfo(
         url=url,
         name=first(product.get("name"), meta.get("og:title"), title.group(1) if title else None),
@@ -121,7 +153,17 @@ def parse_product_page(page: str, url: str) -> ProductInfo:
         material=first(product.get("material"), meta.get("product:material")),
         description=first(product.get("description"), meta.get("og:description"), meta.get("description")),
         page_text=visible,
+        image_url=urljoin(url, html.unescape(image)) if image else None,
     )
+
+
+def _image_url(value) -> str | None:
+    """JSON-LD admite «image» como texto, lista u objeto ImageObject."""
+    if isinstance(value, list):
+        value = value[0] if value else None
+    if isinstance(value, dict):
+        value = value.get("url") or value.get("contentUrl")
+    return value if isinstance(value, str) and value.strip() else None
 
 
 def _jsonld_product(page: str) -> dict:

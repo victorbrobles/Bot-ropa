@@ -44,3 +44,13 @@ def test_description_only_and_product_error():
     assert r.candidate["base_type"] == "vaqueros"
     assert r.candidate["colors"][0]["palette_id"] == "negro"
     assert r.message.startswith("Esa tienda no deja")
+
+
+
+def test_product_name_beats_fabric_words_in_description():
+    product = ProductInfo(url="https://eu.boohoo.com/p", name="Oversized Boxy Embroidered Cross T-Shirt", brand="boohooMAN",
+                          description="Soft cotton jersey with a boxy fit", material="60% algodón 40% poliéster",
+                          image_url="https://cdn.example/img/tee.jpg")
+    r = identify(AnalyzeRequest(product_url=product.url), product)
+    assert r.candidate["base_type"] == "camiseta"
+    assert r.candidate["image_url"] == "https://cdn.example/img/tee.jpg"

@@ -194,6 +194,7 @@ class ProductInfo:
     material: str | None = None
     description: str | None = None
     page_text: str | None = None  # texto visible (para buscar la composición)
+    image_url: str | None = None  # foto principal del producto
 
 
 @dataclass(frozen=True)

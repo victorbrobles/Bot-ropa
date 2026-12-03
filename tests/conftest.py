@@ -50,5 +50,10 @@ class FakeProductReader:
             raise ProductPageError(self.error)
         return self.product or ProductInfo(url=url)
 
+    async def fetch_image(self, url):
+        from bot_ropa.domain.wardrobe import Photo
+        self.calls.append(url)
+        return Photo(b"\xff\xd8\xff\xe0tienda", "image/jpeg") if "img" in url else None
+
     async def aclose(self):
         pass

@@ -14,6 +14,7 @@ class ProductPageError(RuntimeError):
 
 class ProductPageReader(Protocol):
     async def read(self, url: str) -> ProductInfo: ...
+    async def fetch_image(self, url: str): ...  # -> Photo | None
 
 
 class WardrobeRepository(Protocol):

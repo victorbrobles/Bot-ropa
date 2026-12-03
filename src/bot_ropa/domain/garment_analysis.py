@@ -256,6 +256,10 @@ _TYPE_RULES: list[tuple[str, str]] = [
     (r"cuello alto|turtleneck|roll ?neck|mock neck", "jersey_cuello_alto"),
     (r"jersey (grueso|de lana)|chunky|cable knit|ochos", "jersey_lana"),
     (r"jersey|sweater|pullover|jumper|punto|knit", "jersey_fino"),
+    # Camisetas antes que camisas: «T-Shirt» contiene «shirt».
+    (r"(camiseta|t-?shirt|\btee\b).*(manga larga|long ?sleeve)|(manga larga|long ?sleeve).*(t-?shirt|\btee\b)", "manga_larga"),
+    (r"(camiseta|t-?shirt|\btee\b).*(estampad|graphic|printed)|(graphic|printed) (t-?shirt|\btee\b)", "camiseta_estampada"),
+    (r"camiseta|t-?shirt|\btee\b", "camiseta"),
     (r"camisa de vestir|dress shirt|formal shirt", "camisa_vestir"),
     (r"camisa de lino|linen shirt", "camisa_lino"),
     (r"camisa estampada|printed shirt|hawaiian", "camisa_estampada"),

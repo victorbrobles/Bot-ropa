@@ -22,12 +22,14 @@ SOURCE_LABELS = {"etiqueta": "la etiqueta", "web": "la ficha del producto",
 def identify(req: AnalyzeRequest, product: ProductInfo | None = None,
              product_error: str | None = None) -> Identification:
     prov: dict[str, str] = {}
-    draft: dict = {"product_url": product.url if product else req.product_url}
+    draft: dict = {"product_url": product.url if product else req.product_url,
+                   "image_url": product.image_url if product else None}
 
     # --- tipo de prenda
     base_type = None
     if product:
-        base_type = guess_base_type(product.name, product.description)
+        # Manda el nombre del producto: la descripción puede decir «cotton jersey» (el tejido) en una camiseta.
+        base_type = guess_base_type(product.name) or guess_base_type(product.description)
         if base_type:
             prov["base_type"] = "web"
     if not base_type and req.description:

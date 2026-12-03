@@ -55,6 +55,11 @@ class WardrobeService:
         for old in [k for k in self._usage if k[1] < day]:
             del self._usage[old]
 
+    async def product_photo(self, image_url: str) -> Photo | None:
+        """La foto del producto de la tienda (cuando la prenda se añadió por enlace y sin fotos propias)."""
+        fetch = getattr(self._reader, "fetch_image", None)
+        return await fetch(image_url) if fetch else None
+
     def add(self, owner_id: str, details: GarmentDetails, photos: list[Photo],
             source: str = "foto", confidence: float | None = None) -> WardrobeItem:
         now = _now()
@@ -74,6 +79,25 @@ class WardrobeService:
         except Exception:
             self._photos.delete(item.photos)
             raise
+        return item
+
+    async def add_product_photo(self, owner_id: str, item_id: str) -> WardrobeItem:
+        """Para prendas añadidas por enlace sin fotos: descarga la foto de la ficha de la tienda."""
+        item = self.get(owner_id, item_id)
+        if item.photos:
+            return item
+        if not item.details.product_url:
+            raise NotFound("Esta prenda no tiene enlace del producto")
+        try:
+            product = await self._reader.read(item.details.product_url)
+        except ProductPageError as exc:
+            raise NotFound(str(exc)) from exc
+        photo = await self.product_photo(product.image_url) if product.image_url else None
+        if photo is None:
+            raise NotFound("No hemos encontrado una foto en la ficha de la tienda")
+        item.photos = [self._photos.save(owner_id, item.id, 0, photo.data, photo.media_type)]
+        item.updated_at = _now()
+        self._repo.update(item)
         return item
 
     def list(self, owner_id: str) -> list[WardrobeItem]:

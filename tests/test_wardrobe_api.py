@@ -100,3 +100,20 @@ def test_shop_that_blocks_us_still_returns_a_draft(make_client):
                                                 "description": "sudadera gris"}).json()
     assert res["candidate"]["base_type"] == "sudadera"
     assert res["message"].startswith("Esa tienda no deja")
+
+
+
+def test_saving_from_link_uses_the_shop_photo_and_can_add_it_later(make_client):
+    product = ProductInfo(url="https://shop.example/p", name="Camiseta básica", brand="Marca",
+                          image_url="https://cdn.shop.example/img/tee.jpg")
+    c = TestClient(make_client(reader=FakeProductReader(product)))
+    item = c.post("/api/wardrobe/items", data={"details": json.dumps(DETAILS),
+                                               "image_url": "https://cdn.shop.example/img/tee.jpg"}).json()
+    assert len(item["photos"]) == 1 and c.get(item["photos"][0]).content.endswith(b"tienda")
+    # Prenda antigua sin foto pero con enlace: se añade después
+    old = c.post("/api/wardrobe/items", data={"details": json.dumps({**DETAILS, "product_url": "https://shop.example/p"})}).json()
+    assert old["photos"] == []
+    fixed = c.post(f"/api/wardrobe/items/{old['id']}/product-photo").json()
+    assert len(fixed["photos"]) == 1
+    nolink = c.post("/api/wardrobe/items", data={"details": json.dumps(DETAILS)}).json()
+    assert c.post(f"/api/wardrobe/items/{nolink['id']}/product-photo").status_code == 404

@@ -241,7 +241,22 @@ export const wardrobeView = {
       h("div", { class: "sheet-head" },
         h("div", {}, h("p", { class: "eyebrow" }, d.base_type_name), h("h2", {}, d.name)),
         h("button", { type: "button", class: "icon-btn", "aria-label": "Cerrar", onclick: () => dialog.close() }, "✕")),
-      item.photos.length ? h("div", { class: "gallery" }, item.photos.map((src) => h("img", { src, alt: `Foto de ${d.name}` }))) : null,
+      item.photos.length ? h("div", { class: "gallery" }, item.photos.map((src) => h("img", { src, alt: `Foto de ${d.name}` })))
+        : d.product_url ? h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: async (e) => {
+          e.target.disabled = true;
+          e.target.textContent = "Buscando la foto…";
+          try {
+            const updated = await api(`/wardrobe/items/${item.id}/product-photo`, { method: "POST" });
+            this.items = this.items.map((i) => (i.id === item.id ? updated : i));
+            this.render();
+            this.openItem(updated);
+            toast("Foto añadida");
+          } catch (err) {
+            toast(err.message);
+            e.target.disabled = false;
+            e.target.textContent = "📷 Añadir la foto de la tienda";
+          }
+        } }, "📷 Añadir la foto de la tienda") : null,
       h("dl", { class: "kvs" },
         row("Marca", d.brand), row("Modelo", d.model), row("Referencia", d.reference),
         row("Colores", d.colors.length ? h("span", { class: "color-list" }, d.colors.map((c) =>
@@ -485,7 +500,10 @@ export const wardrobeView = {
       h("h2", {}, "¿Es esta tu prenda?"),
       h("div", { class: "proposal" },
         h("div", { class: "wd-photo proposal-photo", vars: { "--c": d.colors[0]?.hex || "#ddd" } },
-          this.flow.photos.find(Boolean) ? h("img", { src: this.flow.photos.find(Boolean).url, alt: "Tu foto" }) : h("span", { class: "wd-photo-icon" }, d.icon)),
+          this.flow.photos.find(Boolean) ? h("img", { src: this.flow.photos.find(Boolean).url, alt: "Tu foto" })
+            : d.image_url ? h("img", { src: d.image_url, alt: "Foto de la tienda", referrerpolicy: "no-referrer",
+              onerror: (e) => e.target.replaceWith(h("span", { class: "wd-photo-icon" }, d.icon)) })
+              : h("span", { class: "wd-photo-icon" }, d.icon)),
         h("div", { class: "proposal-info" },
           h("span", { class: "wd-type" }, d.base_type_name),
           h("strong", { class: "proposal-name" }, d.name),
@@ -556,6 +574,9 @@ export const wardrobeView = {
     form.append("details", JSON.stringify(details));
     form.append("source", source || "foto");
     f.photos.filter(Boolean).forEach((p, i) => form.append("photos", p.blob, `foto-${i + 1}.jpg`));
+    // Sin fotos tuyas: guardamos la foto de la ficha de la tienda.
+    const imageUrl = details.image_url || f.result?.candidate?.image_url;
+    if (!f.photos.some(Boolean) && imageUrl) form.append("image_url", imageUrl);
     try {
       const item = await api("/wardrobe/items", { method: "POST", body: form });
       this.items = [item, ...this.items];
