@@ -105,7 +105,9 @@ async def diagnostics(request: Request):
     results = dict(await asyncio.gather(*checks))
     from fastapi.responses import JSONResponse
     # charset explícito: algunos navegadores móviles muestran mal los acentos si falta.
-    return JSONResponse({"todo_bien": all(r["ok"] for r in results.values()), **results},
+    # «tiempo_<proveedor>» es informativo: si el principal falla pero el respaldo funciona, todo va bien.
+    essential = {k: v for k, v in results.items() if not k.startswith("tiempo_")}
+    return JSONResponse({"todo_bien": all(r["ok"] for r in essential.values()), **results},
                         media_type="application/json; charset=utf-8")
 
 

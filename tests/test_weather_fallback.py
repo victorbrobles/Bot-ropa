@@ -125,6 +125,7 @@ def test_diagnostics_endpoint():
     data = TestClient(app).get("/api/diagnostics").json()
     assert data["tiempo"]["ok"] and not data["tiempo_roto"]["ok"] and "429" in data["tiempo_roto"]["error"]
     assert data["tiempo_bien"]["ok"] and data["base_de_datos"]["ok"] and data["nombre_ubicacion"]["ok"]
+    assert data["todo_bien"]  # el respaldo funciona: que falle el principal no es un problema
 
 
 def test_reverse_tries_next_provider_when_one_has_no_answer():

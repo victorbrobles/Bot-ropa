@@ -52,3 +52,16 @@ def test_save_load_delete_and_bucket_creation():
         s.load("../secreto.jpg")
     with pytest.raises(ValueError):
         s.save("../x", "abcdef0123456789", 0, b"", "image/jpeg")
+
+
+def test_project_url_with_extra_path_is_normalized():
+    from bot_ropa.adapters.persistence.supabase_photos import project_root
+    assert project_root("https://abc.supabase.co/rest/v1/") == "https://abc.supabase.co"
+    assert project_root(" https://abc.supabase.co ") == "https://abc.supabase.co"
+    fake = FakeSupabase()
+    client = httpx.Client(transport=httpx.MockTransport(fake))
+    s = SupabasePhotoStorage("https://proyecto.supabase.co/rest/v1/", "k", client=client)
+    s.save("u_0123456789", "abcdef0123456789", 0, b"x", "image/jpeg")
+    assert all("/rest/v1" not in path for _, path, _ in fake.requests)
+    with pytest.raises(ValueError):
+        project_root("proyecto.supabase.co")

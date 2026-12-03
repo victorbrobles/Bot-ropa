@@ -20,9 +20,18 @@ _SAFE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 _PATH = re.compile(r"^[A-Za-z0-9_-]{8,64}/[A-Za-z0-9_-]{8,64}_\d+\.(jpg|png|webp)$")
 
 
+def project_root(url: str) -> str:
+    """Solo https://xxxx.supabase.co, aunque se copie con /rest/v1 u otra ruta (la pantalla «Data API» la muestra así)."""
+    from urllib.parse import urlsplit
+    parts = urlsplit(url.strip())
+    if not parts.scheme or not parts.netloc:
+        raise ValueError("SUPABASE_URL debe ser del tipo https://xxxx.supabase.co")
+    return f"{parts.scheme}://{parts.netloc}"
+
+
 class SupabasePhotoStorage:
     def __init__(self, url: str, key: str, bucket: str = "vestia-fotos", client: httpx.Client | None = None):
-        self._base = url.rstrip("/") + "/storage/v1"
+        self._base = project_root(url) + "/storage/v1"
         self._bucket = bucket
         # Claves nuevas (sb_secret_…) van solo en «apikey»; las antiguas (service_role, JWT) también como Bearer.
         headers = {"apikey": key} if key.startswith("sb_") else {"apikey": key, "Authorization": f"Bearer {key}"}
