@@ -797,3 +797,11 @@ input[type="range"] { width: 100%; accent-color: var(--primary); height: 28px; }
 .loc-attr { font-size: 0.7rem; color: var(--muted); opacity: 0.8; }
 .es-tag { display: inline-grid; place-items: center; padding: 1px 5px; margin-right: 6px; border-radius: 5px; font-size: 0.62rem; font-weight: 700;
   letter-spacing: 0.04em; color: #fff; background: linear-gradient(180deg, #c8102e 0 28%, #f6c700 28% 72%, #c8102e 72%); text-shadow: 0 1px 1px rgba(0,0,0,0.45); }
+
+/* Marcas/personas añadidas: etiqueta compacta + detalles al tocarla */
+.custom-chip { gap: 8px; }
+.custom-chip.open { box-shadow: 0 0 0 2px var(--primary); }
+.chip-info { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-size: 0.7rem; font-weight: 700;
+  font-style: italic; background: var(--surface); color: var(--primary); border: 1px solid currentColor; }
+.custom-actions { display: inline-flex; align-items: center; gap: 10px; }
+.kind-tag { margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 0.65rem; font-weight: 700; background: var(--sky-soft); color: var(--sky); }

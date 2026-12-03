@@ -507,8 +507,14 @@ export const exploreView = {
           h("strong", {}, entry.name,
             kind === "brand" && entry.price ? h("span", { class: "muted small" }, ` · ${"€".repeat(entry.price)}`) : null,
             entry.sustainable ? h("span", { class: "muted small" }, " · 🌱") : null),
-          h("button", { type: "button", class: "chip-x", "aria-label": `Quitar ${entry.name}`,
-            onclick: () => { list.splice(list.indexOf(entry), 1); rerender(); } }, "✕")),
+          h("span", { class: "custom-actions" },
+            h("button", { type: "button", class: "link-btn tiny-text danger", onclick: () => {
+              list.splice(list.indexOf(entry), 1);
+              openDetail[kind] = null;
+              rerender();
+            } }, "Quitar"),
+            h("button", { type: "button", class: "chip-x", "aria-label": "Cerrar detalles",
+              onclick: () => { openDetail[kind] = null; rerender(); } }, "✕"))),
         entry.loading
           ? h("p", { class: "muted small" }, h("span", { class: "spinner tiny", "aria-hidden": "true" }), " Buscando información…")
           : h("p", { class: "small" }, entry.description || (kind === "brand"
@@ -538,6 +544,18 @@ export const exploreView = {
           } }, "↻ Buscar de nuevo")));
     };
 
+    // Las marcas/personas añadidas a mano se ven como una etiqueta más; sus detalles, al tocarla.
+    const openDetail = { brand: null, icon: null };
+    const customChip = (entry, kind, rerender) => {
+      const open = openDetail[kind] === entry;
+      return h("button", { type: "button", class: `chip custom-chip ${open ? "open" : ""}`, "aria-pressed": "true",
+        "aria-expanded": String(open), title: entry.description || "Toca para ver y editar sus detalles",
+        onclick: () => { openDetail[kind] = open ? null : entry; rerender(); } },
+      entry.name,
+      entry.loading ? h("span", { class: "spinner tiny", "aria-label": "Buscando información" })
+        : h("span", { class: "chip-info", "aria-hidden": "true" }, entry.source === "usuario" && !entry.styles.length ? "?" : "i"));
+    };
+
     /** Investiga una entrada (su web, Wikipedia + IA) y la actualiza al llegar la respuesta. */
     const enrichEntry = async (kind, entry, rerender, url = null, list = null) => {
       entry.loading = true;
@@ -546,9 +564,10 @@ export const exploreView = {
         const info = await api("/explore/enrich", { method: "POST", body: JSON.stringify({ kind, name: entry.name, url }) });
         if (info.catalog_id && list) {
           list.splice(list.indexOf(entry), 1);
+          if (openDetail[kind] === entry) openDetail[kind] = null;
           const target = kind === "brand" ? draft.brands : draft.icons;
           if (!target.includes(info.catalog_id)) target.push(info.catalog_id);
-          toast(`«${info.name}» ya estaba en la lista: la hemos marcado`);
+          toast(`«${info.name}» ya estaba en el catálogo: la hemos marcado arriba`);
         } else if (info.found) {
           Object.assign(entry, {
             description: info.description, source: info.source,
@@ -570,7 +589,7 @@ export const exploreView = {
     const addCustom = async (kind, name, list, rerender, extraStyle) => {
       name = name.trim();
       if (name.length < 2) return;
-      if (list.some((x) => x.name.toLowerCase() === name.toLowerCase())) return toast("Ya está en tu lista");
+      if (list.some((x) => x.name.toLowerCase() === name.toLowerCase())) return toast(`«${name}» ya está en tus añadidas`);
       const entry = { name, styles: extraStyle ? [extraStyle] : [], description: "", source: "usuario" };
       list.push(entry);
       await enrichEntry(kind, entry, rerender, null, list);
@@ -579,7 +598,8 @@ export const exploreView = {
     // Marcas: buscador + chips plegables
     const SHOWN = 30;
     let brandsOpen = false;
-    const brandList = c.brands.filter((b) => b.kind === "marca");
+    const brandList = c.brands; // marcas y también tiendas (ASOS, Zalando, Vinted…)
+    const KIND_TAGS = { multimarca: "Tienda", segunda_mano: "2ª mano" };
     const brandChips = h("div", { class: "chips" });
     const brandMore = h("button", { type: "button", class: "link-btn" });
     const customBrands = h("div", { class: "custom-list" });
@@ -589,15 +609,18 @@ export const exploreView = {
       const matching = brandList.filter((b) => !q || b.name.toLowerCase().includes(q))
         .sort((a, b) => draft.brands.includes(b.id) - draft.brands.includes(a.id));
       const visible = q || brandsOpen ? matching : matching.slice(0, Math.max(SHOWN, draft.brands.length));
-      brandChips.replaceChildren(...visible.map((b) => {
+      const customs = draft.custom_brands.filter((cb) => !q || cb.name.toLowerCase().includes(q));
+      brandChips.replaceChildren(...customs.map((cb) => customChip(cb, "brand", renderBrands)), ...visible.map((b) => {
         const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(draft.brands.includes(b.id)),
-          title: `${b.price_label} · ${b.styles.map((x) => x.label).join(", ")}` }, b.name);
+          title: `${b.price_label}${b.styles.length ? " · " + b.styles.map((x) => x.label).join(", ") : ""}` },
+        b.name, KIND_TAGS[b.kind] ? h("span", { class: "kind-tag" }, KIND_TAGS[b.kind]) : null);
         btn.addEventListener("click", () => toggle(draft.brands, b.id, btn));
         return btn;
       }));
       brandMore.hidden = Boolean(q) || matching.length <= SHOWN;
       brandMore.textContent = brandsOpen ? "Ver menos" : `Ver todas (${matching.length})`;
-      customBrands.replaceChildren(...draft.custom_brands.map((cb) => customCard(cb, draft.custom_brands, renderBrands, "brand")));
+      const openBrand = draft.custom_brands.includes(openDetail.brand) ? openDetail.brand : null;
+      customBrands.replaceChildren(...(openBrand ? [customCard(openBrand, draft.custom_brands, renderBrands, "brand")] : []));
     };
     brandMore.addEventListener("click", () => { brandsOpen = !brandsOpen; renderBrands(); });
     search.addEventListener("input", renderBrands);
@@ -623,7 +646,8 @@ export const exploreView = {
         && (iconFilter === "todos" || (iconFilter === "es" ? i.spanish : i.kind === iconFilter)))
         .sort((a, b) => draft.icons.includes(b.id) - draft.icons.includes(a.id));
       const visible = q || iconsOpen ? matching : matching.slice(0, Math.max(SHOWN, draft.icons.length));
-      iconChips.replaceChildren(...visible.map((i) => {
+      const customs = draft.custom_icons.filter((ci) => !q || ci.name.toLowerCase().includes(q));
+      iconChips.replaceChildren(...customs.map((ci) => customChip(ci, "icon", renderIcons)), ...visible.map((i) => {
         const btn = h("button", { type: "button", class: "chip", "aria-pressed": String(draft.icons.includes(i.id)),
           title: i.styles.map(styleLabel).join(" · ") }, i.spanish ? h("span", { class: "es-tag", title: "De España" }, "ES") : null, i.name);
         btn.addEventListener("click", () => toggle(draft.icons, i.id, btn));
@@ -631,7 +655,8 @@ export const exploreView = {
       }));
       iconMore.hidden = Boolean(q) || matching.length <= SHOWN;
       iconMore.textContent = iconsOpen ? "Ver menos" : `Ver todos (${matching.length})`;
-      customIcons.replaceChildren(...draft.custom_icons.map((ci) => customCard(ci, draft.custom_icons, renderIcons, "icon")));
+      const openIcon = draft.custom_icons.includes(openDetail.icon) ? openDetail.icon : null;
+      customIcons.replaceChildren(...(openIcon ? [customCard(openIcon, draft.custom_icons, renderIcons, "icon")] : []));
     };
     iconMore.addEventListener("click", () => { iconsOpen = !iconsOpen; renderIcons(); });
     iconSearch.addEventListener("input", renderIcons);
