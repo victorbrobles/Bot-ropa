@@ -71,16 +71,17 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     db = _make_database(settings)  # SQLite en local; Postgres (Supabase) si hay DATABASE_URL
     wardrobe_repo = wardrobe_repo or SqliteWardrobeRepository(db)
     photo_storage = photo_storage or _make_photo_storage(settings)
+    llm = (llm if llm is not None else _make_llm(settings)) or None
+    quota = AIQuota(settings.ai_daily_limit)  # un único límite diario para todas las funciones con IA
     app.state.wardrobe = WardrobeService(
         product_reader,
         wardrobe_repo,
         photo_storage,
         daily_link_limit=settings.link_reads_daily_limit,
+        llm=llm, quota=quota,
     )
     profile_repo = profile_repo or SqliteProfileRepository(db)
     app.state.explore = ExploreService(profile_repo, wardrobe_repo)
-    llm = (llm if llm is not None else _make_llm(settings)) or None
-    quota = AIQuota(settings.ai_daily_limit)  # un único límite diario para todas las funciones con IA
     app.state.wardrobe_outfit = WardrobeOutfitService(
         app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota)
     app.state.explore_ai = ExploreAIService(
@@ -144,7 +145,7 @@ def _make_knowledge():
 def _make_llm(settings: Settings):
     if settings.llm_provider == "ollama":
         from .adapters.llm.ollama import OllamaClient
-        return OllamaClient(settings.ollama_model, settings.ollama_url)
+        return OllamaClient(settings.ollama_model, settings.ollama_url, vision_model=settings.ollama_vision_model)
     if settings.llm_provider == "anthropic":
         from .adapters.llm.anthropic_llm import AnthropicClient
         return AnthropicClient(settings.anthropic_model)

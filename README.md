@@ -55,7 +55,16 @@ uvicorn bot_ropa.main:app --reload --app-dir src
 
 La geolocalización del navegador solo funciona en `localhost` o con HTTPS.
 
-## Mi armario: cómo se identifica una prenda (sin coste)
+## Mi armario: identificar una prenda por foto con IA
+
+Si la IA está activada, las fotos (prenda, etiqueta de marca y etiqueta de composición) se envían a un modelo
+con visión (`domain/vision_identify.py`): reconoce el tipo de prenda, lee la marca y la composición de las
+etiquetas y saca los colores. La respuesta tiene un esquema fijo y se valida: la composición solo se marca como
+exacta si se leyó en la etiqueta y suma 100 %. Si hay enlace del producto, la ficha de la tienda manda en
+nombre, marca, referencia y foto. Con Claude Haiku cuesta alrededor de 0,0005 $ por prenda. Con Ollama hace falta un
+modelo de visión (`OLLAMA_VISION_MODEL=qwen2.5vl:7b`). Si la IA no está o falla, se usa el lector gratuito:
+
+## Mi armario: lector gratuito (sin IA)
 
 Todo el proceso es gratuito: no se usa ninguna API de pago.
 

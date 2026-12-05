@@ -18,7 +18,8 @@ const LEVELS = [
 ];
 const PATTERN_LABELS = { liso: "Liso", rayas: "Rayas", cuadros: "Cuadros", estampado: "Estampado", lunares: "Lunares", otro: "Otro" };
 const UNCONFIRMED_LABELS = { marca: "marca", modelo: "modelo", referencia: "referencia", composicion: "composición", colores: "colores", tipo: "tipo de prenda" };
-const SOURCE_BADGES = { etiqueta: "🏷️ Etiqueta", web: "🌐 Ficha web", foto: "📷 Foto", descripcion: "✍️ Tu descripción" };
+const SOURCE_BADGES = { etiqueta: "🏷️ Etiqueta", web: "🌐 Ficha web", foto: "📷 Foto", descripcion: "✍️ Tu descripción", ia: "✨ IA (foto)" };
+const PHOTO_ROLES = ["prenda", "etiqueta_marca", "etiqueta_composicion"];
 const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 
 // ------------------------------------------------------------ OCR (gratis, en el navegador)
@@ -460,19 +461,53 @@ export const wardrobeView = {
     return evidence;
   },
 
+  async identifyWithAI(f) {
+    this.progress("La IA está mirando tus fotos…", 0.3);
+    const form = new FormData();
+    const roles = [];
+    f.photos.forEach((p, i) => {
+      if (!p) return;
+      form.append("photos", p.blob, `foto-${i + 1}.jpg`);
+      roles.push(PHOTO_ROLES[i]);
+    });
+    form.append("roles", JSON.stringify(roles));
+    if (f.url.trim()) form.append("product_url", f.url.trim());
+    if (f.description.trim()) form.append("description", f.description.trim());
+    const tick = setInterval(() => this.progress("La IA está leyendo las etiquetas…", 0.7), 2500);
+    try {
+      const res = await api("/wardrobe/analyze-photos", { method: "POST", body: form });
+      if (!res.ai) {
+        this.progress(`Usando el lector sin IA (${res.reason})…`, 0.1);
+        return null;
+      }
+      return res;
+    } catch (err) {
+      this.progress("Usando el lector sin IA…", 0.1);
+      return null;
+    } finally {
+      clearInterval(tick);
+    }
+  },
+
   async identify() {
     const f = this.flow;
     const source = f.photos.some(Boolean) ? "foto" : f.url.trim() ? "enlace" : "descripcion";
     this.goto("identifying");
     try {
-      const evidence = await this.gatherEvidence();
-      if (this.flow !== f) return; // el usuario salió mientras tanto
-      if (f.url.trim()) this.progress("Leyendo la ficha del producto…", 0.95);
-      const result = await api("/wardrobe/analyze", { method: "POST", body: JSON.stringify({
-        ...evidence,
-        product_url: f.url.trim() || null,
-        description: f.description.trim() || null,
-      }) });
+      // 1. Con IA: que mire las fotos (reconoce tipo, marca y composición mucho mejor que el OCR).
+      let result = f.photos.some(Boolean) ? await this.identifyWithAI(f) : null;
+      if (this.flow !== f) return;
+      // 2. Sin IA (o si falla): lector gratuito en el navegador.
+      if (!result) {
+        const evidence = await this.gatherEvidence();
+        if (this.flow !== f) return; // el usuario salió mientras tanto
+        if (f.url.trim()) this.progress("Leyendo la ficha del producto…", 0.95);
+        result = await api("/wardrobe/analyze", { method: "POST", body: JSON.stringify({
+          ...evidence,
+          product_url: f.url.trim() || null,
+          description: f.description.trim() || null,
+        }) });
+      }
       if (this.flow !== f) return;
       if (!result.candidate.base_type) {
         // Sabemos cosas (colores, composición...) pero no qué prenda es: que el usuario lo complete.

@@ -20,17 +20,23 @@ class OllamaClient:
     name = "ollama"
 
     def __init__(self, model: str = "qwen2.5:14b", base_url: str = "http://localhost:11434",
-                 client: httpx.AsyncClient | None = None, timeout: float = 180.0):
+                 client: httpx.AsyncClient | None = None, timeout: float = 180.0, vision_model: str | None = None):
         self.model = model
+        self.vision_model = vision_model
         self._url = base_url.rstrip("/") + "/api/chat"
         self._client = client or httpx.AsyncClient(timeout=timeout)
 
     async def complete_json(self, system, user, schema, images=None) -> LLMResult:
         message = {"role": "user", "content": user}
+        model = self.model
         if images:
+            if not self.vision_model:
+                raise LLMUnavailable("El modelo local no ve imágenes: instala uno de visión (ollama pull qwen2.5vl:7b) "
+                                     "y ponlo en OLLAMA_VISION_MODEL")
+            model = self.vision_model
             message["images"] = [base64.b64encode(data).decode("ascii") for data, _ in images]
         payload = {
-            "model": self.model,
+            "model": model,
             "messages": [
                 # Los modelos pequeños siguen mejor el formato si también ven el esquema.
                 {"role": "system", "content": f"{system}\n\nResponde SOLO con JSON que cumpla este esquema:\n"
@@ -46,7 +52,7 @@ class OllamaClient:
         except httpx.HTTPError as exc:
             raise LLMUnavailable("No se puede conectar con Ollama. ¿Está abierto?") from exc
         if res.status_code == 404:
-            raise LLMUnavailable(f"Ollama no tiene el modelo «{self.model}». Ejecuta: ollama pull {self.model}")
+            raise LLMUnavailable(f"Ollama no tiene el modelo «{model}». Ejecuta: ollama pull {model}")
         if res.status_code >= 400:
             raise LLMUnavailable(f"Ollama ha devuelto un error ({res.status_code})")
         try:
@@ -57,7 +63,7 @@ class OllamaClient:
             raise LLMUnavailable("La IA local no ha devuelto un JSON válido") from exc
         if not isinstance(data, dict):
             raise LLMUnavailable("La IA local no ha devuelto un objeto JSON")
-        return LLMResult(data, f"ollama/{self.model}", body.get("prompt_eval_count", 0), body.get("eval_count", 0))
+        return LLMResult(data, f"ollama/{model}", body.get("prompt_eval_count", 0), body.get("eval_count", 0))
 
     async def aclose(self):
         await self._client.aclose()

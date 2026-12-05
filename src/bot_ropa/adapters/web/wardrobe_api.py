@@ -112,6 +112,35 @@ async def analyze(body: AnalyzeIn, owner: str = Depends(get_owner),
     return _identification(result)
 
 
+@router.post("/analyze-photos")
+async def analyze_photos(
+    photos: list[UploadFile] = File(default=[]),
+    roles: str = Form("[]"),
+    product_url: str | None = Form(None),
+    description: str | None = Form(None),
+    owner: str = Depends(get_owner),
+    service: WardrobeService = Depends(get_service),
+):
+    """Identificación con IA mirando las fotos. Si no hay IA, {"ai": false} y el navegador usa el lector gratuito."""
+    from ...domain.vision_identify import PHOTO_ROLES
+    images = await _read_photos(photos)
+    if not images:
+        raise HTTPException(422, "Sube al menos una foto")
+    try:
+        role_list = [r if r in PHOTO_ROLES else "prenda" for r in json.loads(roles)][:len(images)]
+    except (ValueError, TypeError):
+        role_list = []
+    role_list += ["prenda"] * (len(images) - len(role_list))
+    try:
+        result, reason = await service.analyze_photos(owner, images, role_list, _clean_url(product_url),
+                                                      (description or "").strip()[:1500] or None)
+    except LimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
+    if result is None:
+        return {"ai": False, "reason": reason}
+    return {"ai": True, **_identification(result)}
+
+
 @router.get("/items")
 async def list_items(owner: str = Depends(get_owner), service: WardrobeService = Depends(get_service)):
     return {"items": [_item(i) for i in service.list(owner)]}

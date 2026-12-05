@@ -26,8 +26,11 @@ class NotFound(LookupError):
 
 class WardrobeService:
     def __init__(self, product_reader: ProductPageReader, repo: WardrobeRepository,
-                 photos: PhotoStorage, daily_link_limit: int = 60, clock=time.time):
+                 photos: PhotoStorage, daily_link_limit: int = 60, clock=time.time,
+                 llm=None, quota=None):
         self._reader = product_reader
+        self._llm = llm  # con visión: identifica la prenda mirando las fotos
+        self._quota = quota
         self._repo = repo
         self._photos = photos
         self._limit = daily_link_limit
@@ -45,6 +48,38 @@ class WardrobeService:
             except ProductPageError as exc:
                 product_error = str(exc)
         return identify(request, product, product_error)
+
+    @property
+    def vision_enabled(self) -> bool:
+        return self._llm is not None
+
+    async def analyze_photos(self, owner_id: str, photos: list[Photo], roles: list[str],
+                             product_url: str | None = None, description: str | None = None):
+        """Identifica la prenda mirando las fotos con IA. Devuelve (identificación, aviso).
+
+        Si la IA no está disponible devuelve (None, motivo) y el navegador usa el lector gratuito."""
+        from ..domain.vision_identify import VISION_SCHEMA, VISION_SYSTEM, identification_from_vision, vision_prompt
+        from ..ports.llm import LLMUnavailable
+        from .ai_quota import STATS
+        if self._llm is None:
+            return None, "La IA no está activada"
+        if self._quota is not None and not self._quota.take(owner_id):
+            return None, "Has usado todas las consultas con IA de hoy"
+        product, product_error = None, None
+        if product_url:
+            self._count_link_read(owner_id)
+            try:
+                product = await self._reader.read(product_url)
+            except ProductPageError as exc:
+                product_error = str(exc)
+        try:
+            answer = await self._llm.complete_json(VISION_SYSTEM, vision_prompt(roles, product_url, description),
+                                                   VISION_SCHEMA, images=[(p.data, p.media_type) for p in photos])
+        except LLMUnavailable as exc:
+            STATS.fallback(str(exc))
+            return None, str(exc)
+        STATS.record(answer)
+        return identification_from_vision(answer.data, product, product_error, product_url), None
 
     def _count_link_read(self, owner_id: str) -> None:
         day = int(self._clock() // 86400)
