@@ -18,7 +18,7 @@ const LEVELS = [
 ];
 const PATTERN_LABELS = { liso: "Liso", rayas: "Rayas", cuadros: "Cuadros", estampado: "Estampado", lunares: "Lunares", otro: "Otro" };
 const UNCONFIRMED_LABELS = { marca: "marca", modelo: "modelo", referencia: "referencia", composicion: "composición", colores: "colores", tipo: "tipo de prenda" };
-const SOURCE_BADGES = { etiqueta: "🏷️ Etiqueta", web: "🌐 Ficha web", foto: "📷 Foto", descripcion: "✍️ Tu descripción", ia: "✨ IA (foto)" };
+const SOURCE_BADGES = { etiqueta: "🏷️ Etiqueta", web: "🌐 Ficha web", enlace: "🔗 Enlace", foto: "📷 Foto", descripcion: "✍️ Tu descripción", ia: "✨ IA (foto)" };
 const PHOTO_ROLES = ["prenda", "etiqueta_marca", "etiqueta_composicion"];
 const TESSERACT_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
 

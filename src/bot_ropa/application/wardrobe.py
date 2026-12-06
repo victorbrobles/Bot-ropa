@@ -40,14 +40,8 @@ class WardrobeService:
     async def analyze(self, owner_id: str, request: AnalyzeRequest) -> Identification:
         """Analiza la prenda sin coste. Solo leer un enlace hace una petición a otra web,
         así que esas lecturas se limitan por usuario y día para evitar abusos."""
-        product, product_error = None, None
-        if request.product_url:
-            self._count_link_read(owner_id)
-            try:
-                product = await self._reader.read(request.product_url)
-            except ProductPageError as exc:
-                product_error = str(exc)
-        return identify(request, product, product_error)
+        product, product_error, source = await self._read_link(owner_id, request.product_url)
+        return identify(request, product, product_error, source)
 
     @property
     def vision_enabled(self) -> bool:
@@ -65,13 +59,7 @@ class WardrobeService:
             return None, "La IA no está activada"
         if self._quota is not None and not self._quota.take(owner_id):
             return None, "Has usado todas las consultas con IA de hoy"
-        product, product_error = None, None
-        if product_url:
-            self._count_link_read(owner_id)
-            try:
-                product = await self._reader.read(product_url)
-            except ProductPageError as exc:
-                product_error = str(exc)
+        product, product_error, source = await self._read_link(owner_id, product_url)
         try:
             answer = await self._llm.complete_json(VISION_SYSTEM, vision_prompt(roles, product_url, description),
                                                    VISION_SCHEMA, images=[(p.data, p.media_type) for p in photos])
@@ -79,7 +67,26 @@ class WardrobeService:
             STATS.fallback(str(exc))
             return None, str(exc)
         STATS.record(answer)
-        return identification_from_vision(answer.data, product, product_error, product_url), None
+        return identification_from_vision(answer.data, product, product_error, product_url, source), None
+
+    async def _read_link(self, owner_id: str, url: str | None):
+        """Lee la ficha de la tienda. Si la tienda no lo permite, se aprovecha lo que dice el propio enlace.
+
+        Devuelve (producto, aviso, origen) con origen "web" (ficha) o "enlace"."""
+        if not url:
+            return None, None, "web"
+        self._count_link_read(owner_id)
+        try:
+            return await self._reader.read(url), None, "web"
+        except ProductPageError as exc:
+            error = str(exc)
+        from ..domain.product_link import product_from_link
+        from_link = product_from_link(url)
+        if from_link is None:
+            return None, error, "web"
+        error = error.split(". ")[0].rstrip(".") + "."  # sin el «complétalo a mano»: algo sí sabemos
+        return from_link, (error + " Hemos sacado del propio enlace lo que se puede (nombre, marca y referencia); "
+                           "para la composición, sube una foto de la etiqueta o una captura de pantalla de la ficha de la tienda."), "enlace"
 
     def _count_link_read(self, owner_id: str) -> None:
         day = int(self._clock() // 86400)

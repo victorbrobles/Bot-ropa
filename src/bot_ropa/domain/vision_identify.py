@@ -77,7 +77,7 @@ def vision_prompt(roles: list[str], product_url: str | None, description: str | 
 
 
 def identification_from_vision(data: dict, product: ProductInfo | None, product_error: str | None,
-                               product_url: str | None) -> Identification:
+                               product_url: str | None, product_source: str = "web") -> Identification:
     """Convierte la respuesta de la IA (y la ficha de la tienda, si hay) en un borrador validado."""
     if not data.get("is_garment", True):
         return Identification("desconocida", {"base_type": None, "product_url": product_url},
@@ -86,20 +86,20 @@ def identification_from_vision(data: dict, product: ProductInfo | None, product_
     prov: dict[str, str] = {}
     base_type = data.get("base_type") if data.get("base_type") in BASE_TYPES else None
     if product and (from_name := guess_base_type(product.name)):
-        base_type, prov["base_type"] = from_name, "web"
+        base_type, prov["base_type"] = from_name, product_source
     elif base_type:
         prov["base_type"] = "ia"
 
     draft: dict = {"product_url": product.url if product else product_url,
                    "image_url": product.image_url if product else None, "base_type": base_type}
     if product and product.brand:
-        draft["brand"], prov["brand"] = product.brand, "web"
+        draft["brand"], prov["brand"] = product.brand, product_source
     elif (brand := " ".join(str(data.get("brand") or "").split())[:80]):
         draft["brand"], prov["brand"] = brand, "etiqueta"
     if product and product.name:
-        draft["model"], prov["model"] = product.name, "web"
+        draft["model"], prov["model"] = product.name, product_source
     if product and product.reference:
-        draft["reference"], prov["reference"] = product.reference, "web"
+        draft["reference"], prov["reference"] = product.reference, product_source
 
     # Composición: validada para que, si dice leerla de la etiqueta, sume 100 %.
     shares = []
@@ -119,7 +119,7 @@ def identification_from_vision(data: dict, product: ProductInfo | None, product_
         web = parse_composition(product.material)
         if web.complete:
             draft["materials"] = [{"fiber": s.fiber, "percent": s.percent} for s in web.main]
-            prov["materials"], complete = "web", True
+            prov["materials"], complete = product_source, True
 
     colors = []
     for c in data.get("colors") or []:
@@ -128,7 +128,7 @@ def identification_from_vision(data: dict, product: ProductInfo | None, product_
             colors.append({"name": name.lower(), "palette_id": c["palette_id"], "hex": COLORS[c["palette_id"]].hex})
     if not colors and product and (ids := colors_from_text(product.color)):
         colors = [{"name": COLORS[i].label.lower(), "palette_id": i, "hex": COLORS[i].hex} for i in ids[:3]]
-        prov["colors"] = "web"
+        prov["colors"] = product_source
     elif colors:
         prov["colors"] = "ia"
     draft["colors"] = colors[:4]
@@ -161,4 +161,4 @@ def identification_from_vision(data: dict, product: ProductInfo | None, product_
     if prov.get("brand") == "etiqueta":
         parts.append(f"Marca leída en la etiqueta o el logo: {draft['brand']}.")
     return Identification(status, draft, " ".join(parts) or "Hemos identificado la prenda con IA a partir de tus fotos.",
-                          prov, tuple(unconfirmed), (product.url,) if product else ())
+                          prov, tuple(unconfirmed), (product.url,) if product and product_source == "web" else ())

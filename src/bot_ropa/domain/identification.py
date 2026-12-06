@@ -15,12 +15,13 @@ from .options import COLORS
 from .wardrobe import AnalyzeRequest, Identification, ProductInfo
 
 BASE_TYPES = {g.id: g for g in CATALOG}
-SOURCE_LABELS = {"etiqueta": "la etiqueta", "web": "la ficha del producto",
+SOURCE_LABELS = {"etiqueta": "la etiqueta", "web": "la ficha del producto", "enlace": "el enlace",
                  "foto": "la foto", "descripcion": "tu descripción"}
 
 
 def identify(req: AnalyzeRequest, product: ProductInfo | None = None,
-             product_error: str | None = None) -> Identification:
+             product_error: str | None = None, product_source: str = "web") -> Identification:
+    """`product_source`: "web" si los datos vienen de la ficha de la tienda, "enlace" si solo del enlace."""
     prov: dict[str, str] = {}
     draft: dict = {"product_url": product.url if product else req.product_url,
                    "image_url": product.image_url if product else None}
@@ -31,7 +32,7 @@ def identify(req: AnalyzeRequest, product: ProductInfo | None = None,
         # Manda el nombre del producto: la descripción puede decir «cotton jersey» (el tejido) en una camiseta.
         base_type = guess_base_type(product.name) or guess_base_type(product.description)
         if base_type:
-            prov["base_type"] = "web"
+            prov["base_type"] = product_source
     if not base_type and req.description:
         base_type = guess_base_type(req.description)
         if base_type:
@@ -40,19 +41,19 @@ def identify(req: AnalyzeRequest, product: ProductInfo | None = None,
 
     # --- marca, modelo y referencia
     if product and product.brand:
-        draft["brand"], prov["brand"] = product.brand, "web"
+        draft["brand"], prov["brand"] = product.brand, product_source
     elif (brand := guess_brand(list(req.brand_lines))):
         draft["brand"], prov["brand"] = brand, "etiqueta"
     if product and product.name:
-        draft["model"], prov["model"] = product.name, "web"
+        draft["model"], prov["model"] = product.name, product_source
     if product and product.reference:
-        draft["reference"], prov["reference"] = product.reference, "web"
+        draft["reference"], prov["reference"] = product.reference, product_source
 
     # --- composición: etiqueta > ficha > descripción
     comp, comp_source = Composition(), None
     candidates = [("etiqueta", req.label_text)]
     if product:
-        candidates.append(("web", " \n ".join(filter(None, [product.material, product.description, product.page_text]))))
+        candidates.append((product_source, " \n ".join(filter(None, [product.material, product.description, product.page_text]))))
     candidates.append(("descripcion", req.description))
     for source, text in candidates:
         if not text:
@@ -72,7 +73,7 @@ def identify(req: AnalyzeRequest, product: ProductInfo | None = None,
 
     # --- colores: ficha > descripción > foto
     color_ids, color_source = [], None
-    for source, text in (("web", product.color if product else None), ("descripcion", req.description)):
+    for source, text in ((product_source, product.color if product else None), ("descripcion", req.description)):
         color_ids = colors_from_text(text)
         if color_ids:
             color_source = source
@@ -129,7 +130,7 @@ def identify(req: AnalyzeRequest, product: ProductInfo | None = None,
         message=_message(draft, prov, comp, unconfirmed, product_error),
         provenance=prov,
         unconfirmed=tuple(unconfirmed),
-        sources=(product.url,) if product else (),
+        sources=(product.url,) if product and product_source == "web" else (),
     )
 
 
