@@ -35,6 +35,7 @@ class OutfitPreferences:
     fit: str = "cualquiera"
     setting: str = "fuera"  # fuera | mixto | dentro (ya deducido; ver options.infer_setting)
     transport: str | None = None
+    thermal_offset: float = 0.0  # aprendido de tus valoraciones: negativo si sueles pasar frío
 
     def __post_init__(self):
         if self.setting not in ("fuera", "mixto", "dentro"):
@@ -299,6 +300,10 @@ class Recommender:
             tips.append(f"La sensación térmica irá de {w.min_feels:.0f} a {w.max_feels:.0f} °C: "
                         "ve por capas para poder quitarte prendas.")
         tips.extend(self._place_tips(ctx, items))
+        if prefs.thermal_offset <= -1:
+            tips.append("Según tus valoraciones sueles pasar frío: te abrigamos un poco más.")
+        elif prefs.thermal_offset >= 1:
+            tips.append("Según tus valoraciones sueles pasar calor: te proponemos algo más fresco.")
         if prefs.occasion == "deporte":
             tips.append("Para hacer deporte vístete como si hiciera unos 6 °C más: entrarás en calor enseguida.")
         if w.max_feels >= 30:
@@ -394,7 +399,7 @@ class _Context:
         self.w = weather
         self.prefs = prefs
         self.mood = MOODS.get(prefs.mood) if prefs.mood else None
-        self.offset = SPORT_OFFSET if prefs.occasion == "deporte" else 0.0
+        self.offset = (SPORT_OFFSET if prefs.occasion == "deporte" else 0.0) + max(-4.0, min(4.0, prefs.thermal_offset))
         self.level_top = thermal_level(weather.max_feels + self.offset)
         self.level_outer = thermal_level(weather.min_feels + self.offset)
         self.level_bottom = thermal_level(weather.avg_feels + self.offset)

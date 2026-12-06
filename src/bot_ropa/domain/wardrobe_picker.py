@@ -11,6 +11,7 @@ Reparto de trabajo:
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass, field
 
 from .catalog import SLOTS
@@ -69,15 +70,15 @@ def _score(item: WardrobeItem, rule_item, prefs: OutfitPreferences, weather: Wea
 
 
 def candidates(outfit: Outfit, wardrobe: list[WardrobeItem], prefs: OutfitPreferences,
-               weather: WeatherSummary, exclude: set[str] = frozenset()
-               ) -> dict[str, list[tuple[float, WardrobeItem]]]:
+               weather: WeatherSummary, exclude: set[str] = frozenset(),
+               affinity: dict[str, float] | None = None) -> dict[str, list[tuple[float, WardrobeItem]]]:
     """Prendas tuyas que pueden cubrir cada parte del cuerpo, de más a menos adecuadas.
 
     `exclude`: ids que no se pueden usar (las que el usuario ha quitado o las que se quedan fijas)."""
     out: dict[str, list[tuple[float, WardrobeItem]]] = {}
     for rule_item in outfit.items:
         slot = rule_item.slot
-        options = [(_score(i, rule_item, prefs, weather), i) for i in wardrobe
+        options = [(_score(i, rule_item, prefs, weather) + (affinity or {}).get(i.id, 0), i) for i in wardrobe
                    if i.id not in exclude and i.details.slot == slot and i.details.fit in ("unisex", prefs.fit if prefs.fit != "cualquiera" else i.details.fit)]
         options.sort(key=lambda x: -x[0])
         out[slot] = options[:MAX_CANDIDATES_PER_SLOT]
@@ -104,16 +105,28 @@ def _slots_to_fill(outfit: Outfit, kept: dict[str, WardrobeItem]) -> list:
 
 
 def rule_pick(outfit: Outfit, cands: dict[str, list[tuple[float, WardrobeItem]]],
-              keep: list[WardrobeItem] = (), avoid: set[str] = frozenset()) -> WardrobeOutfit:
-    """Elección por reglas. `keep`: prendas fijas; `avoid`: mejor no repetirlas (si hay alternativa)."""
+              keep: list[WardrobeItem] = (), avoid=(), rng: random.Random | None = None) -> WardrobeOutfit:
+    """Elección por reglas.
+
+    `keep`: prendas fijas. `avoid`: prendas ya vistas, de la más antigua a la más reciente; se evitan si hay
+    alternativa y, si no, se repite la que hace más tiempo que salió. Con `rng` se elige al azar entre las
+    buenas opciones (para «otro outfit»)."""
     kept = {i.details.slot: i for i in keep}
+    seen = {item_id: n for n, item_id in enumerate(avoid)}  # más alto = visto más recientemente
     items = [PickedItem(item, slot, KEPT_WHY) for slot, item in kept.items()]
     missing = []
     for rule_item in _slots_to_fill(outfit, kept):
         options = [o for o in cands.get(rule_item.slot) or [] if o[0] >= 3]
-        fresh = [o for o in options if o[1].id not in avoid]
-        if options:
-            items.append(PickedItem((fresh or options)[0][1], rule_item.slot, rule_item.reason))
+        fresh = [o for o in options if o[1].id not in seen]
+        if fresh:
+            good = [o for o in fresh if o[0] >= fresh[0][0] - 2] if rng else fresh[:1]
+            choice = rng.choice(good) if rng else good[0]
+        elif options:
+            choice = min(options, key=lambda o: (seen[o[1].id], -o[0]))  # la que hace más que no sale
+        else:
+            choice = None
+        if choice:
+            items.append(PickedItem(choice[1], rule_item.slot, rule_item.reason))
         else:
             missing.append(MissingPiece(rule_item.slot, f"{rule_item.garment.name} ({rule_item.reason.lower()})"))
     order = list(SLOTS)
@@ -121,11 +134,13 @@ def rule_pick(outfit: Outfit, cands: dict[str, list[tuple[float, WardrobeItem]]]
     return WardrobeOutfit("reglas", None, outfit.headline, items, missing, list(outfit.tips[:3]))
 
 
-def repeated_notice(result: WardrobeOutfit, avoid: set[str]) -> str | None:
+def repeated_notice(result: WardrobeOutfit, avoid) -> str | None:
+    avoid = set(avoid)
     repeated = [p.item.details.name for p in result.items if p.item.id in avoid and p.why != KEPT_WHY]
     if not repeated:
         return None
-    return ("No tienes otras prendas adecuadas para hoy, así que repetimos: " + ", ".join(repeated).lower() + ".")
+    return ("Ya te hemos enseñado todas tus opciones adecuadas para hoy en algunas partes, así que repetimos: "
+            + ", ".join(repeated).lower() + ".")
 
 
 # ------------------------------------------------------------ IA
@@ -152,8 +167,10 @@ AI_SYSTEM = """Eres un estilista personal cercano. Eliges el outfit de hoy SOLO 
 Reglas:
 - Usa únicamente prendas de la lista "candidatas" (y las "prendas_fijas"), citándolas por su "id" exacto.
 - Si hay "prendas_fijas", inclúyelas SIEMPRE y elige el resto para que combinen con ellas (colores, estilo).
-- Si en una candidata pone "usada_antes": true, evítala salvo que no haya otra opción razonable: el
-  usuario quiere un look distinto.
+- Si en una candidata pone "usada_antes": true, ya se la has propuesto hoy: evítala salvo que no haya otra
+  opción razonable, y aun así busca una combinación que no se haya visto. El usuario quiere variedad.
+- "historial" resume sus valoraciones de otros días: repite lo que le gustó (sin copiarlo siempre), evita
+  lo que no y ten en cuenta si suele pasar frío o calor.
 - Piensa en todo el plan, no solo en el tiempo de la calle. Si va a estar en sitios cerrados
   ("donde_estara" o lo que cuente del plan: cine, restaurante, oficina...), viste por capas: lo de debajo
   cómodo para unos 21 °C con calefacción y lo de abrigo, encima, fácil de quitar y de llevar. Explícalo en
@@ -183,8 +200,8 @@ def _describe(item: WardrobeItem) -> dict:
 
 def build_prompt(outfit: Outfit, cands, weather: WeatherSummary, prefs: OutfitPreferences,
                  plan_text: str | None, style: dict | None, hours: int,
-                 keep: list[WardrobeItem] = (), avoid: set[str] = frozenset()
-                 ) -> tuple[str, dict[str, WardrobeItem]]:
+                 keep: list[WardrobeItem] = (), avoid=(), history: dict | None = None,
+                 seen_outfits: list[list[str]] | None = None) -> tuple[str, dict[str, WardrobeItem]]:
     """Texto para la IA y la tabla de ids cortos -> prendas (los ids cortos evitan errores de copia)."""
     import json
     ids: dict[str, WardrobeItem] = {}
@@ -225,6 +242,8 @@ def build_prompt(outfit: Outfit, cands, weather: WeatherSummary, prefs: OutfitPr
             "transporte": TRANSPORTS[prefs.transport][1] if prefs.transport else None,
         },
         "prendas_fijas": fixed or None,
+        "historial": history or None,
+        "outfits_ya_propuestos_hoy": seen_outfits or None,
         "estilo_del_usuario": style or None,
         "partes_necesarias": [SLOTS[i.slot] for i in outfit.items if i.slot not in kept_slots],
         "sugerencia_de_las_reglas": [f"{SLOTS[i.slot]}: {i.garment.name}" for i in outfit.items],

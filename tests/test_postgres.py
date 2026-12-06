@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(not PG, reason="sin Postgres de pruebas (VESTIA_
 @pytest.fixture
 def db():
     database = Database(PG)
-    for table in ("wardrobe_items", "style_profiles", "saved_outfits", "ai_cache", "users", "sessions"):
+    for table in ("wardrobe_items", "style_profiles", "saved_outfits", "ai_cache", "users", "sessions", "chosen_outfits"):
         database.execute(f"DROP TABLE IF EXISTS {table}")
     yield database
     database.close()

@@ -6,7 +6,8 @@ import { outfitView, setOutfitActive } from "./outfit.js";
 import { exploreView } from "./explore.js";
 import { outfitsView } from "./outfits.js";
 import { wardrobeView } from "./wardrobe.js";
-import { authView, loadSession, rememberDestination, session, sessionLost } from "./auth.js";
+import { authView, loadSession, onSessionChange, rememberDestination, session, sessionLost } from "./auth.js";
+import { askForFeedback } from "./feedback.js";
 
 // =============================================================== Router
 const ROUTES = {
@@ -95,4 +96,9 @@ window.addEventListener("vestia:unauthorized", () => {
 });
 
 window.addEventListener("hashchange", navigate);
-loadSession().finally(navigate);
+loadSession().finally(() => {
+  navigate();
+  // Al abrir la app (o al iniciar sesión): ¿qué tal el último outfit que elegiste?
+  if (!session.required || session.user) askForFeedback();
+  onSessionChange((user) => { if (user) askForFeedback(); });
+});

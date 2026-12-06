@@ -1,6 +1,6 @@
 // Sección "¿Qué me pongo?".
 
-import { $, api, debounce, getOptions, h, storage } from "./core.js";
+import { $, api, debounce, getOptions, h, storage, toast } from "./core.js";
 
 // ================================================== Buscador de localidades
 export function createLocationSearch({ label, placeholder, onSelect, autofocus = false }) {
@@ -90,6 +90,8 @@ export const outfitView = {
   editing: false, // eligiendo prendas para cambiar
   removing: new Set(),
   busy: null, // "nuevo" | "cambiar" mientras la IA trabaja
+  seen: [], // outfits ya enseñados con estas opciones (ids), para no repetir
+  chosenKey: null, // outfit marcado con «me quedo con este»
   customizeOpen: false,
 
   async enter() {
@@ -269,6 +271,7 @@ export const outfitView = {
   async fetchOutfit() {
     if (!this.origin) return;
     const mine = ++this.seq;
+    this.seen = []; // nuevas opciones: se empieza de cero
     this.loading = true;
     this.error = null;
     this.renderResult();
@@ -295,6 +298,8 @@ export const outfitView = {
       const res = await api("/outfit/wardrobe", { method: "POST", body: JSON.stringify({ ...this.buildRequest(), ...extra }) });
       if (mine !== this.seq || mySeq !== this.mineSeq) return;
       this.mine = { loading: false, data: res.wardrobe_outfit };
+      const ids = res.wardrobe_outfit?.items.map((p) => p.item.id) || [];
+      if (ids.length) this.seen = [...this.seen, ids].slice(-12);
     } catch (err) {
       if (mine !== this.seq || mySeq !== this.mineSeq) return;
       this.mine = { loading: false, data: this.mine?.data || null, error: err.message };
@@ -305,10 +310,33 @@ export const outfitView = {
 
   /** Otro look completamente distinto (evita repetir las prendas actuales). */
   newOutfit() {
-    const ids = this.mine?.data?.items.map((p) => p.item.id) || [];
     this.editing = false;
     this.busy = "nuevo";
-    this.fetchWardrobeOutfit(this.seq, { mode: "nuevo", avoid_ids: ids });
+    // Todos los outfits ya vistos (no solo el último): así no vuelve al primero.
+    this.fetchWardrobeOutfit(this.seq, { mode: "nuevo", seen: this.seen });
+  },
+
+  /** «Me quedo con este»: se guarda para valorarlo la próxima vez que abras la app. */
+  async chooseOutfit() {
+    const d = this.mine?.data;
+    if (!d) return;
+    const ids = d.items.map((p) => p.item.id);
+    const s = this.result?.weather.overall;
+    try {
+      await api("/feedback/choose", { method: "POST", body: JSON.stringify({
+        item_ids: ids,
+        context: {
+          headline: d.headline, condition: s?.condition.label, icon: s?.condition.icon,
+          min_feels: s?.min_feels, max_feels: s?.max_feels, place: this.origin?.name,
+          setting: this.result?.outfit.setting, occasion: this.prefs.occasion, plan: this.prefs.planText || null,
+        },
+      }) });
+      this.chosenKey = ids.join(",");
+      toast("¡Hecho! La próxima vez te preguntaremos qué tal te fue.");
+    } catch (err) {
+      toast(err.message);
+    }
+    this.renderResult();
   },
 
   toggleEditing(on) {
@@ -375,7 +403,11 @@ export const outfitView = {
           onclick: () => this.replaceSelected() }, `Reemplazar${this.removing.size ? ` (${this.removing.size})` : ""}`),
         h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: () => this.toggleEditing(false) }, "Cancelar"))
       : h("div", { class: "wear-actions" },
-        h("button", { type: "button", class: "btn btn-primary btn-small", disabled: m.loading, onclick: () => this.newOutfit() },
+        this.chosenKey === d.items.map((p) => p.item.id).join(",")
+          ? h("p", { class: "chosen-note" }, "✅ Te quedas con este outfit. La próxima vez que entres te preguntaremos qué tal te fue.")
+          : h("button", { type: "button", class: "btn btn-primary btn-small chosen-btn", disabled: m.loading || !d.items.length,
+            onclick: () => this.chooseOutfit() }, h("span", { "aria-hidden": "true" }, "✅"), " Me quedo con este"),
+        h("button", { type: "button", class: "btn btn-ghost btn-small", disabled: m.loading, onclick: () => this.newOutfit() },
           this.busy === "nuevo" ? h("span", { class: "spinner tiny", "aria-hidden": "true" }) : h("span", { "aria-hidden": "true" }, "🔀"),
           this.busy === "nuevo" ? " Pensando…" : " Otro outfit"),
         h("button", { type: "button", class: "btn btn-ghost btn-small", disabled: m.loading || !d.items.length,

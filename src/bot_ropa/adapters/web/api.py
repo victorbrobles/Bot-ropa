@@ -45,7 +45,8 @@ async def outfit_from_wardrobe(body: WardrobeOutfitIn, request: Request,
             owner, _to_location(body.origin), plan, prefs,
             _to_location(body.destination) if body.destination else None,
             (body.plan_text or "").strip() or None,
-            keep_ids=body.keep_ids, avoid_ids=body.avoid_ids, mode=body.mode)
+            keep_ids=body.keep_ids, avoid_ids=body.avoid_ids, mode=body.mode,
+            seen=[ids[:12] for ids in body.seen])
     except (ValueError, InvalidRequest) as exc:
         raise HTTPException(422, str(exc)) from exc
     except WeatherServiceError as exc:
@@ -175,9 +176,10 @@ async def search_locations(q: str = Query(..., min_length=2, max_length=80),
 
 @router.post("/outfit")
 async def outfit(body: OutfitRequestIn, request: Request,
-                 use_case: RecommendOutfit = Depends(get_use_case)):
+                 use_case: RecommendOutfit = Depends(get_use_case), owner: str = Depends(get_owner)):
     try:
-        prefs = _prefs(body)
+        # También la sugerencia genérica se ajusta a si sueles pasar frío o calor.
+        prefs, _ = request.app.state.wardrobe_outfit.personalize(owner, _prefs(body))
         plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour,
                           timezone=body.timezone)
         result = await use_case.execute(

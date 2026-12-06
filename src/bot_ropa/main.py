@@ -16,7 +16,7 @@ from .adapters.persistence.sqlite_outfits import SqliteOutfitRepository
 from .adapters.persistence.sqlite_profiles import SqliteProfileRepository
 from .adapters.product_page.reader import HttpProductPageReader
 from .adapters.persistence.sqlite_wardrobe import SqliteWardrobeRepository
-from .adapters.web import auth_api, explore_api, outfits_api, wardrobe_api
+from .adapters.web import auth_api, explore_api, feedback_api, outfits_api, wardrobe_api
 from .adapters.web.api import router
 from .application.ai_quota import AIQuota
 from .application.explore import ExploreService
@@ -82,8 +82,11 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     )
     profile_repo = profile_repo or SqliteProfileRepository(db)
     app.state.explore = ExploreService(profile_repo, wardrobe_repo)
+    from .adapters.persistence.sqlite_feedback import SqliteFeedbackRepository
+    from .application.feedback import FeedbackService
+    app.state.feedback = FeedbackService(SqliteFeedbackRepository(db), wardrobe_repo)
     app.state.wardrobe_outfit = WardrobeOutfitService(
-        app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota)
+        app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota, feedback=app.state.feedback)
     app.state.explore_ai = ExploreAIService(
         llm, profile_repo, wardrobe_repo, cache or SqliteCache(db), quota,
         knowledge=knowledge if knowledge is not None else _make_knowledge(), site_reader=product_reader)
@@ -120,6 +123,7 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.include_router(wardrobe_api.router)
     app.include_router(explore_api.router)
     app.include_router(outfits_api.router)
+    app.include_router(feedback_api.router)
     app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="web")
     return app
 

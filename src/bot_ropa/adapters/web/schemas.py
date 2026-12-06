@@ -33,3 +33,4 @@ class WardrobeOutfitIn(OutfitRequestIn):
     mode: str | None = Field(None, pattern="^(nuevo|cambiar)$")
     keep_ids: list[str] = Field(default_factory=list, max_length=12)
     avoid_ids: list[str] = Field(default_factory=list, max_length=12)
+    seen: list[list[str]] = Field(default_factory=list, max_length=12)  # outfits ya enseñados (ids)

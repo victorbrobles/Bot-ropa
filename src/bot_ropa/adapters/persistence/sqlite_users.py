@@ -24,7 +24,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id)
 """
 
 # Tablas con datos de cada usuario (columna owner_id)
-OWNED_TABLES = ("wardrobe_items", "saved_outfits")
+OWNED_TABLES = ("wardrobe_items", "saved_outfits", "chosen_outfits")
 
 
 class SqliteUserRepository:
