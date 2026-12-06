@@ -132,13 +132,6 @@ const pct = (n) => (n === null || n === undefined ? "" : `${Number.isInteger(n) 
 const materialsText = (d) => d.materials.length
   ? d.materials.map((m) => `${m.percent ? pct(m.percent) + " " : ""}${m.fiber}`).join(" · ")
   : "Composición desconocida";
-const brandLine = (d) => [d.brand, d.model].filter(Boolean).join(" · ");
-
-function colorDots(colors) {
-  return h("span", { class: "dots" }, colors.map((c) =>
-    h("i", { vars: { "--c": c.hex || "#ccc" }, title: c.name })));
-}
-
 function emptyDetails() {
   return {
     name: "", base_type: "", brand: null, model: null, reference: null, colors: [], materials: [],
@@ -154,7 +147,7 @@ export const wardrobeView = {
   items: [],
   loading: true,
   error: null,
-  filter: "todas",
+  expanded: new Set(), // tipos de prenda desplegados
   flow: null, // estado del alta de una prenda
 
   async enter() {
@@ -187,8 +180,8 @@ export const wardrobeView = {
         h("span", { "aria-hidden": "true" }, "⚠️"), h("p", {}, this.error)));
     }
     if (this.loading) {
-      return main.replaceChildren(h("div", { class: "wd-grid" },
-        [1, 2, 3, 4].map(() => h("div", { class: "skeleton", style: { aspectRatio: "4 / 6" } }))));
+      return main.replaceChildren(h("div", { class: "wd-cats" },
+        [1, 2, 3, 4].map(() => h("div", { class: "skeleton", style: { height: "64px" } }))));
     }
     if (!this.items.length) {
       return main.replaceChildren(h("div", { class: "card wd-empty" },
@@ -197,40 +190,56 @@ export const wardrobeView = {
         h("p", {}, "Haz una foto a una prenda y la reconoceremos: marca, modelo, colores y materiales. Así tus recomendaciones saldrán de tu propia ropa."),
         h("button", { type: "button", class: "btn btn-primary", onclick: () => this.startFlow() }, "Añadir mi primera prenda")));
     }
-    main.replaceChildren(this.renderFilters(), this.renderGrid());
+    main.replaceChildren(this.renderCategories());
   },
 
-  renderFilters() {
-    const counts = {};
-    this.items.forEach((i) => { counts[i.details.slot] = (counts[i.details.slot] || 0) + 1; });
-    const slots = this.options.slots.filter((s) => counts[s.id]);
-    if (this.filter !== "todas" && !counts[this.filter]) this.filter = "todas";
-    const chip = (id, label, n) => h("button", {
-      type: "button", class: "chip", "aria-pressed": String(this.filter === id),
-      onclick: () => { this.filter = id; this.render(); },
-    }, label, h("span", { class: "chip-count" }, String(n)));
-    return h("div", { class: "chips wd-filters", role: "group", "aria-label": "Filtrar por tipo" },
-      chip("todas", "Todas", this.items.length), slots.map((s) => chip(s.id, s.label, counts[s.id])));
+  /** Un desplegable por tipo de prenda: icono, nombre y cuántas hay. */
+  renderCategories() {
+    const groups = new Map();
+    this.items.forEach((i) => {
+      const key = i.details.base_type;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(i);
+    });
+    const order = this.options.garment_types;
+    const types = order.filter((g) => groups.has(g.id));
+    // Agrupados por zona del cuerpo, en el orden del catálogo.
+    const bySlot = this.options.slots.map((s) => ({ ...s, types: types.filter((g) => g.slot === s.id) }))
+      .filter((s) => s.types.length);
+    return h("div", { class: "wd-cats" }, bySlot.map((slot) => h("section", { class: "wd-slot" },
+      h("h2", { class: "wd-slot-title" }, slot.label),
+      slot.types.map((type) => this.renderCategory(type, groups.get(type.id))))));
   },
 
-  renderGrid() {
-    const items = this.filter === "todas" ? this.items : this.items.filter((i) => i.details.slot === this.filter);
-    return h("ul", { class: "wd-grid" }, items.map((item) => {
-      const d = item.details;
-      const bg = d.colors[0]?.hex || "#ddd";
-      return h("li", {},
-        h("button", { type: "button", class: "wd-card", onclick: () => this.openItem(item) },
-          h("div", { class: "wd-photo", vars: { "--c": bg } },
-            item.photos.length
-              ? h("img", { src: item.photos[0], alt: "", loading: "lazy" })
-              : h("span", { class: "wd-photo-icon", "aria-hidden": "true" }, d.icon)),
-          h("div", { class: "wd-card-body" },
-            h("span", { class: "wd-type" }, d.base_type_name),
-            h("strong", { class: "wd-name" }, d.name),
-            brandLine(d) ? h("span", { class: "wd-brand" }, brandLine(d)) : null,
-            h("span", { class: "wd-meta" }, colorDots(d.colors), h("span", {}, materialsText(d))),
-            d.materials_complete ? null : h("span", { class: "badge badge-warn" }, "Composición sin confirmar"))));
-    }));
+  renderCategory(type, items) {
+    const open = this.expanded.has(type.id);
+    const panelId = `wd-cat-${type.id}`;
+    return h("div", { class: "wd-cat" },
+      h("button", {
+        type: "button", class: "wd-cat-head", "aria-expanded": String(open), "aria-controls": panelId,
+        onclick: () => {
+          open ? this.expanded.delete(type.id) : this.expanded.add(type.id);
+          this.render();
+        },
+      },
+        h("span", { class: "wd-cat-icon", "aria-hidden": "true" }, type.icon),
+        h("span", { class: "wd-cat-name" }, type.name),
+        h("span", { class: "chip-count wd-cat-count" }, String(items.length)),
+        h("span", { class: "wd-cat-arrow", "aria-hidden": "true" }, "›")),
+      open ? h("ul", { class: "wd-mini-grid", id: panelId }, items.map((item) => this.renderMini(item))) : null);
+  },
+
+  renderMini(item) {
+    const d = item.details;
+    return h("li", {},
+      h("button", { type: "button", class: "wd-mini", onclick: () => this.openItem(item), "aria-label": [d.brand, d.name].filter(Boolean).join(", ") },
+        h("div", { class: "wd-photo", vars: { "--c": d.colors[0]?.hex || "#ddd" } },
+          item.photos.length
+            ? h("img", { src: item.photos[0], alt: "", loading: "lazy" })
+            : h("span", { class: "wd-photo-icon", "aria-hidden": "true" }, d.icon)),
+        h("span", { class: "wd-mini-body" },
+          h("strong", { class: "wd-mini-brand" }, d.brand || "Sin marca"),
+          h("span", { class: "wd-mini-desc" }, d.name))));
   },
 
   // ---------------------------------------------------------- detalle
