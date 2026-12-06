@@ -24,4 +24,12 @@ class OutfitRequestIn(BaseModel):
     color: str | None = None
     fit: str = "cualquiera"
     plan_text: str | None = Field(None, max_length=300)
+    setting: str = "auto"  # auto | fuera | mixto | dentro
+    transport: str | None = None
     timezone: str | None = Field(None, max_length=60, pattern=r"^[A-Za-z_]+(/[A-Za-z0-9_+\-]+)*$")  # "cena con amigos y luego cine"
+
+
+class WardrobeOutfitIn(OutfitRequestIn):
+    mode: str | None = Field(None, pattern="^(nuevo|cambiar)$")
+    keep_ids: list[str] = Field(default_factory=list, max_length=12)
+    avoid_ids: list[str] = Field(default_factory=list, max_length=12)

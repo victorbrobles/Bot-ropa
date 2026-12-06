@@ -7,7 +7,9 @@ import time
 
 from ..domain.recommender import OutfitPreferences
 from ..domain.style_catalog import BRANDS, ICONS, STYLES
-from ..domain.wardrobe_picker import WardrobeOutfit, build_prompt, candidates, rule_pick, validate_ai, AI_SCHEMA, AI_SYSTEM
+from ..domain.wardrobe_picker import (
+    AI_SCHEMA, AI_SYSTEM, WardrobeOutfit, build_prompt, candidates, repeated_notice, rule_pick, validate_ai,
+)
 from ..domain.weather import Location
 from ..ports.llm import LLMClient, LLMUnavailable
 from ..ports.wardrobe import ProfileRepository, WardrobeRepository
@@ -27,14 +29,25 @@ class WardrobeOutfitService:
         self._quota = quota or AIQuota(daily_limit, clock)
 
     async def execute(self, owner: str, origin: Location, plan: OutingPlan, prefs: OutfitPreferences,
-                      destination: Location | None = None, plan_text: str | None = None
+                      destination: Location | None = None, plan_text: str | None = None,
+                      keep_ids: list[str] = (), avoid_ids: list[str] = (), mode: str | None = None,
                       ) -> tuple[OutfitResult, WardrobeOutfit | None]:
+        """`mode`: None (normal), "nuevo" (otro look distinto: evita `avoid_ids` si puede) o "cambiar"
+        (mantiene `keep_ids` y sustituye `avoid_ids`, que ya no se pueden usar)."""
         result = await self._recommend.execute(origin, plan, prefs, destination)
         wardrobe = self._wardrobe.list(owner)
         if not wardrobe:
             return result, None
-        cands = candidates(result.outfit, wardrobe, prefs, result.overall)
-        fallback = rule_pick(result.outfit, cands)
+        mine = {i.id: i for i in wardrobe}  # solo prendas del usuario
+        keep = [mine[i] for i in dict.fromkeys(keep_ids) if i in mine] if mode == "cambiar" else []
+        keep = list({i.details.slot: i for i in keep}.values())  # una por parte del cuerpo
+        avoid = {i for i in avoid_ids if i in mine}
+        banned = (avoid if mode == "cambiar" else set()) | {i.id for i in keep}
+        soft = avoid if mode == "nuevo" else set()
+
+        cands = candidates(result.outfit, wardrobe, prefs, result.overall, exclude=banned)
+        fallback = rule_pick(result.outfit, cands, keep, soft)
+        fallback.notice = repeated_notice(fallback, soft)
         if self._llm is None:
             return result, fallback
         if not self._quota.take(owner):
@@ -42,13 +55,14 @@ class WardrobeOutfitService:
             return result, fallback
 
         prompt, ids = build_prompt(result.outfit, cands, result.overall, prefs, plan_text,
-                                   self._style(owner), plan.hours)
+                                   self._style(owner), plan.hours, keep, soft)
         try:
             answer = await self._llm.complete_json(AI_SYSTEM, prompt, AI_SCHEMA)
             STATS.record(answer)
-            picked = validate_ai(answer.data, ids, result.outfit, fallback, answer.model, answer.cost_usd)
+            picked = validate_ai(answer.data, ids, result.outfit, fallback, answer.model, answer.cost_usd, keep)
             log.info("IA %s: %s tokens entrada, %s salida, %.5f $", answer.model,
                      answer.input_tokens, answer.output_tokens, answer.cost_usd)
+            picked.notice = repeated_notice(picked, soft)
             return result, picked
         except (LLMUnavailable, ValueError) as exc:
             log.warning("IA no disponible, se usan las reglas: %s", exc)

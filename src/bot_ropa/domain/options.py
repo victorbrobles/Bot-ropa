@@ -103,3 +103,45 @@ FITS = {
     "masculino": "Masculinas",
     "femenino": "Femeninas",
 }
+
+
+# Dónde vas a pasar el tiempo: cambia cómo se reparten las capas.
+SETTINGS = {
+    "auto": "Lo deduce de tu plan",
+    "fuera": "Sobre todo en la calle",
+    "mixto": "Entre la calle y sitios cerrados",
+    "dentro": "Casi todo en un sitio cerrado",
+}
+
+# Cómo te mueves.
+TRANSPORTS = {
+    "andando": ("🚶", "Andando"),
+    "transporte": ("🚇", "Transporte público"),
+    "coche": ("🚗", "En coche"),
+    "moto": ("🛵", "En moto"),
+    "bici": ("🚲", "En bici"),
+}
+
+# Palabras de un plan que indican que estarás en un sitio cerrado.
+INDOOR_WORDS = (
+    "cine", "teatro", "museo", "oficina", "trabajo", "clase", "universidad", "facultad", "colegio", "biblioteca",
+    "restaurante", "comida", "cena", "comer", "cenar", "bar ", "cafeter", "café", "centro comercial", "tienda",
+    "compras", "gimnasio", "concierto", "discoteca", "boda", "reunión", "casa de", "en casa", "hospital",
+    "médico", "examen", "cumpleaños", "fiesta", "pub", "bolera", "escape room", "karaoke",
+)
+OUTDOOR_WORDS = (
+    "paseo", "pasear", "excursión", "ruta", "montaña", "playa", "parque", "terraza", "correr", "senderismo",
+    "picnic", "partido", "festival", "caminar", "bici", "mercadillo",
+)
+
+
+def infer_setting(plan_text: str | None) -> str:
+    """«fuera», «mixto» o «dentro» a partir de lo que cuenta el usuario de su plan."""
+    text = f" {(plan_text or '').lower()} "
+    indoor = any(w in text for w in INDOOR_WORDS)
+    outdoor = any(w in text for w in OUTDOOR_WORDS)
+    if indoor and not outdoor:
+        return "dentro"
+    if indoor:
+        return "mixto"
+    return "fuera"

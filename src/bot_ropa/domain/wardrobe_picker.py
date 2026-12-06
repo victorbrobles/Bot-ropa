@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .catalog import SLOTS
-from .options import COLORS, MOODS, OCCASIONS
+from .options import COLORS, MOODS, OCCASIONS, SETTINGS, TRANSPORTS
 from .recommender import Outfit, OutfitPreferences
 from .wardrobe import WardrobeItem
 from .weather import WeatherSummary
@@ -69,29 +69,63 @@ def _score(item: WardrobeItem, rule_item, prefs: OutfitPreferences, weather: Wea
 
 
 def candidates(outfit: Outfit, wardrobe: list[WardrobeItem], prefs: OutfitPreferences,
-               weather: WeatherSummary) -> dict[str, list[tuple[float, WardrobeItem]]]:
-    """Prendas tuyas que pueden cubrir cada parte del cuerpo, de más a menos adecuadas."""
+               weather: WeatherSummary, exclude: set[str] = frozenset()
+               ) -> dict[str, list[tuple[float, WardrobeItem]]]:
+    """Prendas tuyas que pueden cubrir cada parte del cuerpo, de más a menos adecuadas.
+
+    `exclude`: ids que no se pueden usar (las que el usuario ha quitado o las que se quedan fijas)."""
     out: dict[str, list[tuple[float, WardrobeItem]]] = {}
     for rule_item in outfit.items:
         slot = rule_item.slot
         options = [(_score(i, rule_item, prefs, weather), i) for i in wardrobe
-                   if i.details.slot == slot and i.details.fit in ("unisex", prefs.fit if prefs.fit != "cualquiera" else i.details.fit)]
+                   if i.id not in exclude and i.details.slot == slot and i.details.fit in ("unisex", prefs.fit if prefs.fit != "cualquiera" else i.details.fit)]
         options.sort(key=lambda x: -x[0])
         out[slot] = options[:MAX_CANDIDATES_PER_SLOT]
     # Si las reglas proponen parte de arriba + abajo, un vestido o mono tuyo también vale (y viceversa).
     return out
 
 
-def rule_pick(outfit: Outfit, cands: dict[str, list[tuple[float, WardrobeItem]]]) -> WardrobeOutfit:
-    items, missing = [], []
+KEPT_WHY = "La mantienes"
+
+
+def _slots_to_fill(outfit: Outfit, kept: dict[str, WardrobeItem]) -> list:
+    """Partes del outfit de las reglas que hay que elegir (las fijas ya están; vestido ⇄ arriba + abajo)."""
+    out = []
     for rule_item in outfit.items:
-        options = cands.get(rule_item.slot) or []
-        if options and options[0][0] >= 3:
-            item = options[0][1]
-            items.append(PickedItem(item, rule_item.slot, rule_item.reason))
+        slot = rule_item.slot
+        if slot in kept:
+            continue
+        if slot in ("parte_superior", "parte_inferior") and "pieza_unica" in kept:
+            continue
+        if slot == "pieza_unica" and ({"parte_superior", "parte_inferior"} & set(kept)):
+            continue
+        out.append(rule_item)
+    return out
+
+
+def rule_pick(outfit: Outfit, cands: dict[str, list[tuple[float, WardrobeItem]]],
+              keep: list[WardrobeItem] = (), avoid: set[str] = frozenset()) -> WardrobeOutfit:
+    """Elección por reglas. `keep`: prendas fijas; `avoid`: mejor no repetirlas (si hay alternativa)."""
+    kept = {i.details.slot: i for i in keep}
+    items = [PickedItem(item, slot, KEPT_WHY) for slot, item in kept.items()]
+    missing = []
+    for rule_item in _slots_to_fill(outfit, kept):
+        options = [o for o in cands.get(rule_item.slot) or [] if o[0] >= 3]
+        fresh = [o for o in options if o[1].id not in avoid]
+        if options:
+            items.append(PickedItem((fresh or options)[0][1], rule_item.slot, rule_item.reason))
         else:
             missing.append(MissingPiece(rule_item.slot, f"{rule_item.garment.name} ({rule_item.reason.lower()})"))
+    order = list(SLOTS)
+    items.sort(key=lambda p: order.index(p.slot))
     return WardrobeOutfit("reglas", None, outfit.headline, items, missing, list(outfit.tips[:3]))
+
+
+def repeated_notice(result: WardrobeOutfit, avoid: set[str]) -> str | None:
+    repeated = [p.item.details.name for p in result.items if p.item.id in avoid and p.why != KEPT_WHY]
+    if not repeated:
+        return None
+    return ("No tienes otras prendas adecuadas para hoy, así que repetimos: " + ", ".join(repeated).lower() + ".")
 
 
 # ------------------------------------------------------------ IA
@@ -116,7 +150,15 @@ AI_SCHEMA = {
 AI_SYSTEM = """Eres un estilista personal cercano. Eliges el outfit de hoy SOLO con prendas del armario del usuario.
 
 Reglas:
-- Usa únicamente prendas de la lista "candidatas", citándolas por su "id" exacto.
+- Usa únicamente prendas de la lista "candidatas" (y las "prendas_fijas"), citándolas por su "id" exacto.
+- Si hay "prendas_fijas", inclúyelas SIEMPRE y elige el resto para que combinen con ellas (colores, estilo).
+- Si en una candidata pone "usada_antes": true, evítala salvo que no haya otra opción razonable: el
+  usuario quiere un look distinto.
+- Piensa en todo el plan, no solo en el tiempo de la calle. Si va a estar en sitios cerrados
+  ("donde_estara" o lo que cuente del plan: cine, restaurante, oficina...), viste por capas: lo de debajo
+  cómodo para unos 21 °C con calefacción y lo de abrigo, encima, fácil de quitar y de llevar. Explícalo en
+  "tips" (qué se quita al llegar). Ten en cuenta también cómo se mueve ("transporte"): en moto o bici, algo
+  cortavientos; andando mucho, calzado cómodo; en coche, menos abrigo pero algo para los ratos fuera.
 - Una prenda por parte del cuerpo. Cubre todas las "partes_necesarias". Siempre calzado.
 - Las candidatas ya están filtradas por el tiempo, pero ten en cuenta lluvia, viento y temperaturas.
 - Ten muy en cuenta el plan, la ocasión, el estado de ánimo, el color preferido y el estilo del usuario.
@@ -127,28 +169,44 @@ Reglas:
   resuma el look. "tips": como mucho 2 consejos breves."""
 
 
+def _describe(item: WardrobeItem) -> dict:
+    d = item.details
+    return {
+        "nombre": d.name, "marca": d.brand,
+        "colores": [c.name for c in d.colors],
+        "materiales": ", ".join(f"{m.percent:g}% {m.fiber}" if m.percent else m.fiber for m in d.materials) or None,
+        "impermeable": d.waterproof or None,
+        "ocasiones": [OCCASIONS[o].label for o in d.occasions],
+        "estilo": list(d.tags),
+    }
+
+
 def build_prompt(outfit: Outfit, cands, weather: WeatherSummary, prefs: OutfitPreferences,
-                 plan_text: str | None, style: dict | None, hours: int) -> tuple[str, dict[str, WardrobeItem]]:
+                 plan_text: str | None, style: dict | None, hours: int,
+                 keep: list[WardrobeItem] = (), avoid: set[str] = frozenset()
+                 ) -> tuple[str, dict[str, WardrobeItem]]:
     """Texto para la IA y la tabla de ids cortos -> prendas (los ids cortos evitan errores de copia)."""
     import json
     ids: dict[str, WardrobeItem] = {}
     lines = {}
+    fixed = []
+    for i, item in enumerate(keep, 1):
+        ids[f"f{i}"] = item
+        fixed.append({"id": f"f{i}", "parte": SLOTS[item.details.slot], **_describe(item)})
+    kept_slots = {i.details.slot for i in keep}
     n = 0
     for slot, options in cands.items():
+        if slot in kept_slots:
+            continue
         lines[SLOTS[slot]] = []
         for _, item in options:
             n += 1
             short = f"p{n}"
             ids[short] = item
-            d = item.details
-            lines[SLOTS[slot]].append({
-                "id": short, "nombre": d.name, "marca": d.brand,
-                "colores": [c.name for c in d.colors],
-                "materiales": ", ".join(f"{m.percent:g}% {m.fiber}" if m.percent else m.fiber for m in d.materials) or None,
-                "impermeable": d.waterproof or None,
-                "ocasiones": [OCCASIONS[o].label for o in d.occasions],
-                "estilo": list(d.tags),
-            })
+            entry = {"id": short, **_describe(item)}
+            if item.id in avoid:
+                entry["usada_antes"] = True
+            lines[SLOTS[slot]].append(entry)
     data = {
         "tiempo": {
             "estado": weather.condition_label,
@@ -163,9 +221,12 @@ def build_prompt(outfit: Outfit, cands, weather: WeatherSummary, prefs: OutfitPr
             "ocasion": OCCASIONS[prefs.occasion].label,
             "estado_de_animo": MOODS[prefs.mood].label if prefs.mood else None,
             "color_preferido": COLORS[prefs.color].label if prefs.color else None,
+            "donde_estara": SETTINGS[prefs.setting],
+            "transporte": TRANSPORTS[prefs.transport][1] if prefs.transport else None,
         },
+        "prendas_fijas": fixed or None,
         "estilo_del_usuario": style or None,
-        "partes_necesarias": [SLOTS[i.slot] for i in outfit.items],
+        "partes_necesarias": [SLOTS[i.slot] for i in outfit.items if i.slot not in kept_slots],
         "sugerencia_de_las_reglas": [f"{SLOTS[i.slot]}: {i.garment.name}" for i in outfit.items],
         "candidatas": lines,
     }
@@ -173,14 +234,22 @@ def build_prompt(outfit: Outfit, cands, weather: WeatherSummary, prefs: OutfitPr
 
 
 def validate_ai(data: dict, ids: dict[str, WardrobeItem], outfit: Outfit, fallback: WardrobeOutfit,
-                model: str, cost: float) -> WardrobeOutfit:
+                model: str, cost: float, keep: list[WardrobeItem] = ()) -> WardrobeOutfit:
     """Comprueba la respuesta de la IA y completa con las reglas lo que falte."""
-    picked: dict[str, PickedItem] = {}
+    picked: dict[str, PickedItem] = {i.details.slot: PickedItem(i, i.details.slot, KEPT_WHY) for i in keep}
+    kept_ids = {i.id for i in keep}
     for entry in data.get("items") or []:
         item = ids.get(str(entry.get("id", "")).strip())
+        if item and item.id in kept_ids:
+            if entry.get("why"):  # la IA puede explicar por qué combina
+                picked[item.details.slot].why = str(entry["why"])[:300]
+            continue
         if not item or item.details.slot in picked:
             continue  # id inventado o segunda prenda para la misma parte
         picked[item.details.slot] = PickedItem(item, item.details.slot, str(entry.get("why", ""))[:300])
+    if "pieza_unica" in picked and "pieza_unica" not in {i.details.slot for i in keep}:
+        if {"parte_superior", "parte_inferior"} & {i.details.slot for i in keep}:
+            picked.pop("pieza_unica")
     if "pieza_unica" in picked:
         picked.pop("parte_superior", None)
         picked.pop("parte_inferior", None)

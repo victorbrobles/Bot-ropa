@@ -6,12 +6,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ...application.recommend_outfit import InvalidRequest, OutingPlan, OutfitResult, RecommendOutfit
 from ...domain.catalog import CATALOG, SLOTS
-from ...domain.options import COLORS, FITS, MOODS, OCCASIONS
+from ...domain.options import COLORS, FITS, MOODS, OCCASIONS, SETTINGS, TRANSPORTS, infer_setting
 from ...domain.wardrobe import PATTERNS, STYLE_TAGS
 from ...domain.recommender import OutfitPreferences
 from ...domain.weather import HourlyWeather, Location, WeatherSummary, describe_code
 from ...ports.weather import Geocoder, WeatherServiceError
-from .schemas import LocationIn, OutfitRequestIn
+from .schemas import LocationIn, OutfitRequestIn, WardrobeOutfitIn
 from .wardrobe_api import _item, get_owner
 
 router = APIRouter(prefix="/api")
@@ -30,18 +30,22 @@ def get_wardrobe_outfit(request: Request):
 
 
 @router.post("/outfit/wardrobe")
-async def outfit_from_wardrobe(body: OutfitRequestIn, request: Request,
+async def outfit_from_wardrobe(body: WardrobeOutfitIn, request: Request,
                                owner: str = Depends(get_owner),
                                service=Depends(get_wardrobe_outfit)):
-    """El outfit del día con TUS prendas (IA si está activada; si no, reglas)."""
+    """El outfit del día con TUS prendas (IA si está activada; si no, reglas).
+
+    Con `mode` = "nuevo" propone otro look distinto (evita `avoid_ids`); con "cambiar" mantiene
+    `keep_ids` y sustituye las prendas de `avoid_ids` por otras que combinen."""
     try:
-        prefs = OutfitPreferences(occasion=body.occasion, mood=body.mood, color=body.color, fit=body.fit)
+        prefs = _prefs(body)
         plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour,
                           timezone=body.timezone)
         _, picked = await service.execute(
             owner, _to_location(body.origin), plan, prefs,
             _to_location(body.destination) if body.destination else None,
-            (body.plan_text or "").strip() or None)
+            (body.plan_text or "").strip() or None,
+            keep_ids=body.keep_ids, avoid_ids=body.avoid_ids, mode=body.mode)
     except (ValueError, InvalidRequest) as exc:
         raise HTTPException(422, str(exc)) from exc
     except WeatherServiceError as exc:
@@ -140,6 +144,8 @@ async def options():
         "colors": [{"id": c.id, "label": c.label, "hex": c.hex} for c in COLORS.values()],
         "fits": [{"id": k, "label": v} for k, v in FITS.items()],
         "max_hours": 16,
+        "settings": [{"id": k, "label": v} for k, v in SETTINGS.items()],
+        "transports": [{"id": k, "icon": i, "label": l} for k, (i, l) in TRANSPORTS.items()],
         "garment_types": [{"id": g.id, "name": g.name, "slot": g.slot, "slot_label": SLOTS[g.slot],
                            "icon": g.icon} for g in CATALOG],
         "slots": [{"id": k, "label": v} for k, v in SLOTS.items()],
@@ -171,8 +177,7 @@ async def search_locations(q: str = Query(..., min_length=2, max_length=80),
 async def outfit(body: OutfitRequestIn, request: Request,
                  use_case: RecommendOutfit = Depends(get_use_case)):
     try:
-        prefs = OutfitPreferences(occasion=body.occasion, mood=body.mood,
-                                  color=body.color, fit=body.fit)
+        prefs = _prefs(body)
         plan = OutingPlan(hours=body.hours, day_offset=body.day_offset, start_hour=body.start_hour,
                           timezone=body.timezone)
         result = await use_case.execute(
@@ -183,10 +188,18 @@ async def outfit(body: OutfitRequestIn, request: Request,
         raise HTTPException(422, str(exc)) from exc
     except WeatherServiceError as exc:
         raise HTTPException(502, "El servicio del tiempo no responde, inténtalo en un momento") from exc
-    return _result(result, request.app.state.attribution)
+    return _result(result, request.app.state.attribution, prefs.setting)
 
 
 # ------------------------------------------------------------- serialización
+def _prefs(body: OutfitRequestIn) -> OutfitPreferences:
+    if body.setting not in SETTINGS:
+        raise ValueError(f"Lugar desconocido: {body.setting}")
+    setting = infer_setting(body.plan_text) if body.setting == "auto" else body.setting
+    return OutfitPreferences(occasion=body.occasion, mood=body.mood, color=body.color, fit=body.fit,
+                             setting=setting, transport=body.transport or None)
+
+
 def _to_location(loc: LocationIn) -> Location:
     return Location(loc.name, loc.latitude, loc.longitude, loc.region, loc.country)
 
@@ -226,13 +239,14 @@ def _hour(h: HourlyWeather, offset: int) -> dict:
     }
 
 
-def _result(r: OutfitResult, attribution: str) -> dict:
+def _result(r: OutfitResult, attribution: str, setting: str = "fuera") -> dict:
     o = r.outfit
     return {
         "outfit": {
             "headline": o.headline,
             "level": o.level,
             "level_label": o.level_label,
+            "setting": setting,
             "items": [{
                 "slot": i.slot, "slot_label": i.slot_label,
                 "id": i.garment.id, "name": i.garment.name, "icon": i.garment.icon,

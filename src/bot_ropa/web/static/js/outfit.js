@@ -71,7 +71,7 @@ export function createLocationSearch({ label, placeholder, onSelect, autofocus =
 const DEFAULT_PREFS = {
   mood: null, color: null, occasion: "diario", fit: "cualquiera",
   when: "now", hour: (new Date().getHours() + 1) % 24, hours: 8,
-  trip: false, destination: null,
+  trip: false, destination: null, setting: "auto", transport: null,
 };
 
 export const outfitView = {
@@ -85,6 +85,12 @@ export const outfitView = {
   loading: false,
   error: null,
   seq: 0,
+  mineSeq: 0,
+  tab: null, // "mine" | "generic" (null: el que toque)
+  editing: false, // eligiendo prendas para cambiar
+  removing: new Set(),
+  busy: null, // "nuevo" | "cambiar" mientras la IA trabaja
+  customizeOpen: false,
 
   async enter() {
     if (this.started) return;
@@ -171,7 +177,7 @@ export const outfitView = {
     this.searching = false;
     if (loc.source === "manual") storage.set("lastPlace", loc);
     this.renderLocation();
-    $("#options").hidden = !this.options;
+    this.syncCustomize();
     this.fetchOutfit();
   },
 
@@ -254,6 +260,8 @@ export const outfitView = {
       color: p.color,
       fit: p.fit,
       plan_text: (p.planText || "").trim() || null,
+      setting: p.setting || "auto",
+      transport: p.transport || null,
       timezone: (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || null; } catch { return null; } })(),
     };
   },
@@ -279,18 +287,45 @@ export const outfitView = {
   },
 
   /** El outfit con TU ropa: llega después porque la IA tarda unos segundos. */
-  async fetchWardrobeOutfit(mine) {
+  async fetchWardrobeOutfit(mine, extra = {}) {
+    const mySeq = ++this.mineSeq;
     this.mine = { loading: true, data: this.mine?.data || null };
     this.renderResult();
     try {
-      const res = await api("/outfit/wardrobe", { method: "POST", body: JSON.stringify(this.buildRequest()) });
-      if (mine !== this.seq) return;
+      const res = await api("/outfit/wardrobe", { method: "POST", body: JSON.stringify({ ...this.buildRequest(), ...extra }) });
+      if (mine !== this.seq || mySeq !== this.mineSeq) return;
       this.mine = { loading: false, data: res.wardrobe_outfit };
     } catch (err) {
-      if (mine !== this.seq) return;
-      this.mine = { loading: false, data: null, error: err.message };
+      if (mine !== this.seq || mySeq !== this.mineSeq) return;
+      this.mine = { loading: false, data: this.mine?.data || null, error: err.message };
     }
+    this.busy = null;
     this.renderResult();
+  },
+
+  /** Otro look completamente distinto (evita repetir las prendas actuales). */
+  newOutfit() {
+    const ids = this.mine?.data?.items.map((p) => p.item.id) || [];
+    this.editing = false;
+    this.busy = "nuevo";
+    this.fetchWardrobeOutfit(this.seq, { mode: "nuevo", avoid_ids: ids });
+  },
+
+  toggleEditing(on) {
+    this.editing = on;
+    this.removing = new Set();
+    this.renderResult();
+  },
+
+  /** Cambia las prendas elegidas por otras que combinen con las que se quedan. */
+  replaceSelected() {
+    const items = this.mine?.data?.items || [];
+    const avoid = items.filter((p) => this.removing.has(p.item.id)).map((p) => p.item.id);
+    if (!avoid.length) return;
+    const keep = items.filter((p) => !this.removing.has(p.item.id)).map((p) => p.item.id);
+    this.editing = false;
+    this.busy = "cambiar";
+    this.fetchWardrobeOutfit(this.seq, { mode: "cambiar", keep_ids: keep, avoid_ids: avoid });
   },
 
   mineCard() {
@@ -298,11 +333,11 @@ export const outfitView = {
     if (!m) return null;
     if (m.loading && !m.data) {
       return h("section", { class: "card mine-card loading" },
-        h("div", { class: "mine-head" }, h("span", { class: "spinner", "aria-hidden": "true" }),
-          h("div", {}, h("h2", {}, "Con tu ropa"), h("p", { class: "muted small" }, "Eligiendo entre las prendas de tu armario…"))));
+        h("span", { class: "spinner", "aria-hidden": "true" }),
+        h("div", {}, h("h2", {}, "Con tu ropa"), h("p", { class: "muted small" }, "Eligiendo entre las prendas de tu armario…")));
     }
-    if (m.error) return h("p", { class: "warn-line" }, "⚠️ ", m.error);
     if (!m.data) {
+      if (m.error) return h("p", { class: "warn-line" }, "⚠️ ", m.error);
       return h("section", { class: "card mine-card empty" },
         h("span", { class: "big", "aria-hidden": "true" }, "🚪"),
         h("div", {}, h("h2", {}, "Elige con tu propia ropa"),
@@ -310,28 +345,60 @@ export const outfitView = {
           h("a", { class: "btn btn-ghost btn-small", href: "#/armario" }, "Ir a Mi armario")));
     }
     const d = m.data;
-    return h("section", { class: `card mine-card ${m.loading ? "updating" : ""}`, "aria-label": "Tu outfit con tu ropa" },
+    const editing = this.editing;
+    const setting = this.result?.outfit.setting;
+    const placeNote = { mixto: "🏢 Entre la calle y sitios cerrados: vas por capas",
+      dentro: "🏢 Casi todo dentro: el abrigo, solo para el trayecto" }[setting];
+
+    const tile = (p) => {
+      const it = p.item.details;
+      const selected = this.removing.has(p.item.id);
+      const content = [
+        h("span", { class: "wear-photo", vars: { "--c": it.colors[0]?.hex || "#ddd" } },
+          p.item.photos.length ? h("img", { src: p.item.photos[0], alt: "", loading: "lazy" }) : h("span", { "aria-hidden": "true" }, it.icon),
+          editing ? h("span", { class: "wear-check", "aria-hidden": "true" }, selected ? "✕" : "") : null),
+        h("span", { class: "wear-slot" }, p.slot_label),
+        h("strong", { class: "wear-name" }, it.brand ? `${it.name} · ${it.brand}` : it.name),
+        p.why ? h("span", { class: "wear-why" }, p.why) : null,
+      ];
+      return h("li", {}, editing
+        ? h("button", { type: "button", class: `wear-tile selectable ${selected ? "selected" : ""}`, "aria-pressed": String(selected),
+          "aria-label": `${selected ? "No cambiar" : "Cambiar"} ${it.name}`,
+          onclick: () => { selected ? this.removing.delete(p.item.id) : this.removing.add(p.item.id); this.renderResult(); } }, content)
+        : h("div", { class: "wear-tile" }, content));
+    };
+
+    const actions = editing
+      ? h("div", { class: "wear-actions" },
+        h("p", { class: "wear-hint" }, "Toca las prendas que quieres cambiar: elegiremos otras que combinen con las demás."),
+        h("button", { type: "button", class: "btn btn-primary btn-small", disabled: !this.removing.size,
+          onclick: () => this.replaceSelected() }, `Reemplazar${this.removing.size ? ` (${this.removing.size})` : ""}`),
+        h("button", { type: "button", class: "btn btn-ghost btn-small", onclick: () => this.toggleEditing(false) }, "Cancelar"))
+      : h("div", { class: "wear-actions" },
+        h("button", { type: "button", class: "btn btn-primary btn-small", disabled: m.loading, onclick: () => this.newOutfit() },
+          this.busy === "nuevo" ? h("span", { class: "spinner tiny", "aria-hidden": "true" }) : h("span", { "aria-hidden": "true" }, "🔀"),
+          this.busy === "nuevo" ? " Pensando…" : " Otro outfit"),
+        h("button", { type: "button", class: "btn btn-ghost btn-small", disabled: m.loading || !d.items.length,
+          onclick: () => this.toggleEditing(true) },
+          this.busy === "cambiar" ? h("span", { class: "spinner tiny", "aria-hidden": "true" }) : h("span", { "aria-hidden": "true" }, "✂️"),
+          this.busy === "cambiar" ? " Cambiando…" : " Cambiar prendas"));
+
+    return h("section", { class: `card mine-card ${m.loading ? "updating" : ""}`, "aria-label": "Tu outfit con tu ropa", "aria-busy": String(m.loading) },
       h("div", { class: "mine-head" },
         h("div", {},
-          h("p", { class: "eyebrow" }, "Con tu ropa"),
+          h("p", { class: "eyebrow" }, "Tu outfit de hoy"),
           h("h2", {}, d.headline)),
         h("span", { class: `src-badge ${d.source === "ia" ? "ai" : ""}`, title: d.model || "" },
-          d.source === "ia" ? "✨ Elegido con IA" : "⚙️ Elegido por reglas")),
+          d.source === "ia" ? "✨ IA" : "⚙️ Reglas")),
+      placeNote ? h("p", { class: "place-note" }, placeNote) : null,
       d.notice ? h("p", { class: "warn-line small" }, d.notice) : null,
-      h("ul", { class: "mine-items" }, d.items.map((p) => {
-        const it = p.item.details;
-        return h("li", { class: "mine-item" },
-          h("span", { class: "mine-photo", vars: { "--c": it.colors[0]?.hex || "#ddd" } },
-            p.item.photos.length ? h("img", { src: p.item.photos[0], alt: "" }) : it.icon),
-          h("div", {},
-            h("span", { class: "item-slot" }, p.slot_label),
-            h("strong", {}, it.name),
-            p.why ? h("p", { class: "small" }, p.why) : null));
-      })),
+      m.error ? h("p", { class: "warn-line small" }, "⚠️ ", m.error) : null,
+      h("ul", { class: `wear-grid ${editing ? "editing" : ""}` }, d.items.map(tile)),
+      actions,
       d.missing.length ? h("div", { class: "mine-missing" },
         h("h3", { class: "subhead" }, "Te falta en el armario"),
         h("ul", {}, d.missing.map((x) => h("li", {}, h("strong", {}, `${x.slot_label}: `), x.suggestion)))) : null,
-      d.tips.length ? h("ul", { class: "tips" }, d.tips.map((t) => h("li", {}, t))) : null);
+      d.tips.length ? h("ul", { class: "tips small" }, d.tips.map((t) => h("li", {}, t))) : null);
   },
 
   // ------------------------------------------------------------ resultado
@@ -357,15 +424,20 @@ export const outfitView = {
       }
       return;
     }
-    const generic = this.outfitCard(this.result.outfit);
-    if (this.mine?.data) {
-      // Con armario, la idea general pasa a segundo plano.
-      generic.classList.add("secondary");
-      box.replaceChildren(this.weatherCard(this.result.weather), this.mineCard(),
-        h("details", { class: "generic-wrap" }, h("summary", {}, "Ver también la idea general (prendas genéricas)"), generic));
-    } else {
-      box.replaceChildren(this.weatherCard(this.result.weather), this.mineCard(), generic);
-    }
+    // Sin prendas en el armario, por defecto se ve la ropa genérica.
+    const noWardrobe = this.mine && !this.mine.loading && !this.mine.data && !this.mine.error;
+    const tab = this.tab || (noWardrobe ? "generic" : "mine");
+    const tabBtn = (id, icon, label) => h("button", {
+      type: "button", role: "radio", "aria-checked": String(tab === id),
+      onclick: () => { this.tab = id; this.editing = false; this.renderResult(); },
+    }, h("span", { "aria-hidden": "true" }, icon), " ", label);
+    const switcher = h("div", { class: "outfit-switch" },
+      h("span", { class: "outfit-switch-label" }, "Ver outfit con"),
+      h("div", { class: "segmented", role: "radiogroup", "aria-label": "Ver outfit con" },
+        tabBtn("mine", "🚪", "Mi armario"), tabBtn("generic", "🧩", "Ropa genérica")));
+    box.replaceChildren(this.weatherCard(this.result.weather),
+      tab === "mine" ? this.mineCard() : this.outfitCard(this.result.outfit),
+      switcher);
     box.classList.toggle("updating", this.loading);
     box.setAttribute("aria-busy", this.loading ? "true" : "false");
     updateFloatingButton();
@@ -379,35 +451,46 @@ export const outfitView = {
     const endH = (hours[hours.length - 1].local_hour + 1) % 24;
     const fmt = (hr) => `${String(hr).padStart(2, "0")}:00`;
     const when = this.prefs.when === "now"
-      ? `Desde ahora hasta las ${fmt(endH)}`
-      : `${this.prefs.when === "tomorrow" ? "Mañana" : "Hoy"} de ${fmt(startH)} a ${fmt(endH)}`;
+      ? `Ahora · hasta las ${fmt(endH)}`
+      : `${this.prefs.when === "tomorrow" ? "Mañana" : "Hoy"} · de ${fmt(startH)} a ${fmt(endH)}`;
+    const key = s.condition.key;
+    const night = startH >= 21 || startH < 7;
+    const kind = s.storm ? "storm" : s.snow ? "snow"
+      : ["lluvia", "llovizna", "chubascos", "tormenta"].includes(key) ? "rain"
+        : ["despejado", "poco_nuboso"].includes(key) ? (night ? "night" : "sun") : night ? "night" : "cloud";
+
+    const temps = hours.map((hr) => hr.temperature);
+    const lo = Math.min(...temps);
+    const span = Math.max(...temps) - lo || 1;
 
     const places = weather.places.length > 1
-      ? h("div", { class: "places" }, weather.places.map((p, i) =>
-        h("div", { class: "place" },
+      ? h("div", { class: "wx-places" }, weather.places.map((p, i) =>
+        h("div", { class: "wx-place" },
           h("span", {}, i === 0 ? "🏠 " : "🧳 ", i === 0 ? this.origin.name : p.location.name),
           h("span", {}, `${p.summary.condition.icon} ${p.summary.min_feels}°–${p.summary.max_feels}° · 💧${p.summary.precip_probability}%`))))
       : null;
 
-    return h("section", { class: "card weather-card", "aria-label": "El tiempo" },
-      h("div", { class: "wx-top" },
-        h("span", { class: "wx-icon", "aria-hidden": "true" }, s.condition.icon),
-        h("div", {},
+    return h("section", { class: `card weather-card wx-${kind}`, "aria-label": "El tiempo" },
+      h("div", { class: "wx-hero" },
+        h("div", { class: "wx-main" },
           h("div", { class: "wx-when" }, when),
+          h("div", { class: "wx-now" }, `${hours[0].temperature}°`),
           h("div", { class: "wx-cond" }, s.condition.label),
-          h("div", { class: "wx-temp" }, `${s.min_feels}° – ${s.max_feels}°`, " ",
-            h("small", {}, "de sensación")))),
-      h("div", { class: "wx-stats" },
-        h("div", { class: "stat" }, h("span", {}, "💧 Lluvia"), h("strong", {}, `${s.precip_probability}%`)),
-        h("div", { class: "stat" }, h("span", {}, "💨 Viento"), h("strong", {}, `${s.max_wind} km/h`)),
-        h("div", { class: "stat" }, h("span", {}, "🔆 UV máx."), h("strong", {}, String(Math.round(s.max_uv))))),
+          h("div", { class: "wx-feels" }, `Sensación de ${s.min_feels}° a ${s.max_feels}°`)),
+        h("span", { class: "wx-icon", "aria-hidden": "true" }, s.condition.icon)),
+      h("div", { class: "wx-pills" },
+        h("span", { class: "wx-pill" }, "💧 ", h("strong", {}, `${s.precip_probability}%`), " lluvia"),
+        h("span", { class: "wx-pill" }, "💨 ", h("strong", {}, `${s.max_wind}`), " km/h"),
+        h("span", { class: "wx-pill" }, "🔆 UV ", h("strong", {}, String(Math.round(s.max_uv))))),
       places,
-      h("div", { class: "hourly", role: "list", "aria-label": "Previsión por horas" },
-        hours.map((hr) => h("div", { class: "hour", role: "listitem" },
-          h("small", {}, fmt(hr.local_hour)),
+      h("div", { class: "wx-hours", role: "list", "aria-label": "Previsión por horas" },
+        hours.map((hr) => h("div", { class: "wx-hour", role: "listitem" },
+          h("small", {}, String(hr.local_hour).padStart(2, "0")),
           h("span", { class: "i", title: hr.label, "aria-label": hr.label }, hr.icon),
           h("strong", {}, `${hr.temperature}°`),
-          hr.precip_probability >= 20 ? h("span", { class: "rain" }, `${hr.precip_probability}%`) : h("span", { class: "rain" }, " ")))));
+          h("span", { class: "wx-bar", "aria-hidden": "true" },
+            h("i", { style: { height: `${25 + 75 * (hr.temperature - lo) / span}%` } })),
+          h("span", { class: "rain" }, hr.precip_probability >= 20 ? `${hr.precip_probability}%` : " ")))));
   },
 
   outfitCard(outfit) {
@@ -443,8 +526,8 @@ export const outfitView = {
   // ------------------------------------------------------------- opciones
   setPref(changes, { refetch = true } = {}) {
     Object.assign(this.prefs, changes);
-    const { mood, color, occasion, fit, hours } = this.prefs;
-    storage.set("prefs", { mood, color, occasion, fit, hours });
+    const { mood, color, occasion, fit, hours, setting, transport } = this.prefs;
+    storage.set("prefs", { mood, color, occasion, fit, hours, setting, transport });
     this.syncOptions();
     if (refetch) this.refetchSoon();
   },
@@ -464,6 +547,22 @@ export const outfitView = {
         h("span", { "aria-hidden": "true" }, oc.icon), oc.label)));
     $("#opt-occasion").setAttribute("role", "radiogroup");
     $("#opt-occasion").setAttribute("aria-label", "Ocasión");
+
+    $("#opt-setting").replaceChildren(...o.settings.map((st) =>
+      h("button", { type: "button", class: "chip", role: "radio", "data-value": st.id,
+        onclick: () => this.setPref({ setting: st.id }) },
+        { auto: "✨ Según mi plan", fuera: "🌳 En la calle", mixto: "🔄 Calle y sitios cerrados", dentro: "🏢 En un sitio cerrado" }[st.id] || st.label)));
+
+    $("#opt-transport").replaceChildren(...o.transports.map((t) =>
+      h("button", { type: "button", class: "chip", "data-value": t.id,
+        onclick: () => this.setPref({ transport: this.prefs.transport === t.id ? null : t.id }) },
+        h("span", { "aria-hidden": "true" }, t.icon), t.label)));
+
+    $("#customize-btn").addEventListener("click", () => {
+      this.customizeOpen = !this.customizeOpen;
+      this.syncCustomize();
+      if (this.customizeOpen) $("#options").scrollIntoView({ behavior: "smooth", block: "start" });
+    });
 
     $("#opt-fit").replaceChildren(...o.fits.map((f) =>
       h("button", { type: "button", role: "radio", "data-value": f.id,
@@ -510,7 +609,14 @@ export const outfitView = {
 
     this.syncOptions();
     this.renderDestination();
-    $("#options").hidden = !this.origin;
+    this.syncCustomize();
+  },
+
+  syncCustomize() {
+    const btn = $("#customize-btn");
+    btn.hidden = !this.origin || !this.options;
+    btn.setAttribute("aria-expanded", String(this.customizeOpen));
+    $("#options").hidden = btn.hidden || !this.customizeOpen;
   },
 
   renderDestination() {
@@ -543,6 +649,8 @@ export const outfitView = {
     mark("#opt-mood", "aria-pressed", p.mood);
     mark("#opt-occasion", "aria-checked", p.occasion);
     mark("#opt-fit", "aria-checked", p.fit);
+    mark("#opt-setting", "aria-checked", p.setting || "auto");
+    mark("#opt-transport", "aria-pressed", p.transport);
     mark("#opt-color", "aria-pressed", p.color);
     mark("#opt-when", "aria-checked", p.when);
     $("#opt-hour-wrap").hidden = p.when === "now";

@@ -182,6 +182,12 @@
 
       <div id="result" aria-live="polite"></div>
 
+      <button type="button" class="customize-btn" id="customize-btn" aria-expanded="false" aria-controls="options" hidden>
+        <span class="customize-icon" aria-hidden="true">🎛️</span>
+        <span><strong>Personalizar outfit</strong><small>Tu plan, dónde vas a estar, cómo te mueves, color…</small></span>
+        <span class="customize-arrow" aria-hidden="true">›</span>
+      </button>
+
       <form class="card options" id="options" hidden>
         <div class="options-head">
           <h2>Personaliza tu outfit</h2>
@@ -194,6 +200,17 @@
             <span class="sr-only">Describe tu plan</span>
             <input type="text" id="opt-plan" maxlength="300" placeholder="p. ej. comida familiar y luego paseo por el centro">
           </label>
+        </fieldset>
+
+        <fieldset class="opt">
+          <legend>¿Dónde vas a estar?</legend>
+          <p class="opt-hint">Si vas a un sitio cerrado, te vestimos por capas: abrigado para la calle y cómodo dentro al quitarte algo.</p>
+          <div class="chips" id="opt-setting" role="radiogroup" aria-label="Dónde vas a estar"></div>
+        </fieldset>
+
+        <fieldset class="opt">
+          <legend>¿Cómo te mueves?</legend>
+          <div class="chips" id="opt-transport"></div>
         </fieldset>
 
         <fieldset class="opt">

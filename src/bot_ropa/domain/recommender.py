@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from .catalog import CATALOG, LEVEL_LABELS, SLOTS, Garment, thermal_level
-from .options import COLORS, DENIM, MOODS, NEUTRAL_PAIRINGS, OCCASIONS, Color
+from .options import COLORS, DENIM, MOODS, NEUTRAL_PAIRINGS, OCCASIONS, Color, TRANSPORTS
 from .weather import WeatherSummary
 
 SPORT_OFFSET = 6.0  # al hacer deporte se entra en calor: vístete como si hiciera más
@@ -33,8 +33,14 @@ class OutfitPreferences:
     mood: str | None = None
     color: str | None = None
     fit: str = "cualquiera"
+    setting: str = "fuera"  # fuera | mixto | dentro (ya deducido; ver options.infer_setting)
+    transport: str | None = None
 
     def __post_init__(self):
+        if self.setting not in ("fuera", "mixto", "dentro"):
+            raise ValueError(f"Lugar desconocido: {self.setting}")
+        if self.transport is not None and self.transport not in TRANSPORTS:
+            raise ValueError(f"Transporte desconocido: {self.transport}")
         if self.occasion not in OCCASIONS:
             raise ValueError(f"Ocasión desconocida: {self.occasion}")
         if self.mood is not None and self.mood not in MOODS:
@@ -131,6 +137,9 @@ class Recommender:
     @staticmethod
     def _layers(ctx: "_Context", one_piece: bool) -> tuple[bool, bool]:
         level, w, occ = ctx.level_outer, ctx.w, ctx.prefs.occasion
+        if ctx.prefs.setting == "dentro" and occ != "etiqueta":
+            # Solo trayectos: una prenda de abrigo que te quitas al llegar (y la intermedia, si hace mucho frío).
+            return level >= 4, level >= 2 or w.rain_likely
         casual = occ in ("diario", "deporte")
         if occ == "etiqueta" and not one_piece:
             # El traje siempre lleva americana; abrigo a partir de frío suave.
@@ -289,6 +298,7 @@ class Recommender:
         if w.feels_range >= 8:
             tips.append(f"La sensación térmica irá de {w.min_feels:.0f} a {w.max_feels:.0f} °C: "
                         "ve por capas para poder quitarte prendas.")
+        tips.extend(self._place_tips(ctx, items))
         if prefs.occasion == "deporte":
             tips.append("Para hacer deporte vístete como si hiciera unos 6 °C más: entrarás en calor enseguida.")
         if w.max_feels >= 30:
@@ -315,9 +325,33 @@ class Recommender:
             tips.append(mood.note)
         return tips
 
+    @staticmethod
+    def _place_tips(ctx: "_Context", items: list[OutfitItem]) -> list[str]:
+        prefs, w = ctx.prefs, ctx.w
+        tips = []
+        removable = [i.garment.name.lower() for i in items if i.slot in ("abrigo", "capa_intermedia")]
+        if prefs.setting != "fuera" and removable and ctx.level_outer >= 2:
+            tips.append(f"Para la calle llevas {' y '.join(removable)}; dentro te {'los' if len(removable) > 1 else 'lo'} "
+                        "quitas y debajo vas cómodo con la calefacción.")
+        elif prefs.setting != "fuera" and ctx.level_top == 0:
+            tips.append("Dentro puede haber aire acondicionado fuerte: una prenda fina a mano no sobra.")
+        t = prefs.transport
+        if t in ("moto", "bici") and ctx.level_outer >= 1:
+            tips.append("En " + ("moto" if t == "moto" else "bici") + " el aire enfría mucho: mejor algo cortavientos "
+                        "y guantes si hace fresco.")
+        elif t == "andando" and w.feels_range < 8:
+            tips.append("Vas a caminar: prioriza un calzado cómodo.")
+        elif t == "coche" and ctx.level_outer >= 3:
+            tips.append("En coche pasarás poco frío, pero lleva el abrigo para los ratos fuera.")
+        elif t == "transporte" and ctx.level_outer >= 3:
+            tips.append("En el transporte público hace calor: capas que puedas abrir o quitarte.")
+        return tips
+
     # --------------------------------------------------------------- textos
     @staticmethod
     def _reason_top(ctx: "_Context") -> str:
+        if ctx.prefs.setting != "fuera" and ctx.indoor_top:
+            return "Cómoda para estar dentro: lo de abrigo va encima"
         return f"Máxima de {ctx.w.max_feels:.0f} °C de sensación térmica"
 
     @staticmethod
@@ -350,6 +384,9 @@ class Recommender:
         }[ctx.prefs.occasion]
 
 
+INDOOR_LEVEL = 1  # «templado»: lo que se nota en un sitio cerrado con calefacción
+
+
 class _Context:
     """Datos derivados que comparten todas las reglas."""
 
@@ -361,6 +398,12 @@ class _Context:
         self.level_top = thermal_level(weather.max_feels + self.offset)
         self.level_outer = thermal_level(weather.min_feels + self.offset)
         self.level_bottom = thermal_level(weather.avg_feels + self.offset)
+        self.indoor_top = False
+        if prefs.setting != "fuera" and self.level_top > INDOOR_LEVEL:
+            # Dentro (unos 21 °C) la prenda base no debe dar calor: el abrigo se queda en la percha.
+            self.level_top, self.indoor_top = INDOOR_LEVEL, True
+        if prefs.setting == "dentro":
+            self.level_bottom = min(self.level_bottom, INDOOR_LEVEL + 1)
         self.accent: Color | None = None
 
     def fit_allowed(self, g: Garment) -> bool:
