@@ -26,8 +26,12 @@ services:
         value: "40"
       - key: SECURE_COOKIES
         value: "true"
-      # Acceso privado: Render te pedirá el usuario y la contraseña al crear el servicio
-      # (no se guardan en el repositorio).
+      # Cuentas: cada usuario ve solo su ropa, su estilo y sus outfits.
+      # Código de invitación (opcional): si lo pones, solo podrá crear cuenta quien lo conozca.
+      - key: REGISTRATION_CODE
+        sync: false
+      # Candado extra para toda la web (opcional; déjalos vacíos si ya usas cuentas): usuario y
+      # contraseña comunes que el navegador pide antes de entrar.
       - key: BASIC_AUTH_USER
         sync: false
       - key: BASIC_AUTH_PASSWORD

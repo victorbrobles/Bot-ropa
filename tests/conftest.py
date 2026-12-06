@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import os
+
+# Los tests antiguos usan el modo sin cuentas (cookie anónima); los de cuentas lo activan explícitamente.
+os.environ.setdefault("REQUIRE_LOGIN", "false")
+
 from bot_ropa.domain.weather import Forecast, HourlyWeather, Location, WeatherSummary
 
 NOW = 1_764_000_000  # instante fijo para los tests

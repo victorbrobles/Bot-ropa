@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     supabase_bucket: str = "vestia-fotos"
     secure_cookies: bool = False  # True en producción (HTTPS)
 
+    # Cuentas de usuario: cada uno ve solo sus datos
+    require_login: bool = True
+    registration_code: str | None = None  # si se define, hace falta para crear una cuenta (invitación)
+
     # Acceso privado con usuario y contraseña (si se definen ambos)
     basic_auth_user: str | None = None
     basic_auth_password: str | None = None

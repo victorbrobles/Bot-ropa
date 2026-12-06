@@ -32,6 +32,12 @@
         <a href="#/armario" data-route="/armario"><span class="menu-icon">🚪</span><span><strong>Mi armario</strong><small>Tu ropa, organizada</small></span></a>
         <a href="#/mis-outfits" data-route="/mis-outfits"><span class="menu-icon">📸</span><span><strong>Mis outfits</strong><small>Tus looks guardados</small></span></a>
         <a href="#/explorar" data-route="/explorar"><span class="menu-icon">✨</span><span><strong>Explorar outfits</strong><small>Ideas, marcas e inspiración</small></span></a>
+        <div class="menu-account" id="menu-account" hidden>
+          <span class="menu-icon" aria-hidden="true">👤</span>
+          <span class="menu-account-who"><strong id="menu-user-name"></strong><small id="menu-user-email"></small></span>
+          <button type="button" class="btn btn-ghost btn-small" id="logout-btn">Cerrar sesión</button>
+        </div>
+        <a href="#/entrar" data-route="/entrar" id="menu-login"><span class="menu-icon">🔑</span><span><strong>Entrar</strong><small>Inicia sesión o crea tu cuenta</small></span></a>
       </nav>
     </div>
   </header>
@@ -245,6 +251,31 @@
     </section>
 
     <!-- ============================ PRÓXIMAMENTE ============================ -->
+    <section class="view auth-view" data-view="/entrar" hidden>
+      <div class="auth-card card">
+        <p class="eyebrow">Tu cuenta</p>
+        <h1 id="auth-title">Entra en Vestia</h1>
+        <p class="page-sub" id="auth-sub">Tu armario, tu estilo y tus outfits son solo tuyos: inicia sesión para verlos desde cualquier dispositivo.</p>
+        <div class="tabs auth-tabs" role="tablist" aria-label="Entrar o crear cuenta">
+          <button type="button" class="tab" role="tab" id="auth-tab-login" aria-selected="true" aria-controls="auth-form">Iniciar sesión</button>
+          <button type="button" class="tab" role="tab" id="auth-tab-register" aria-selected="false" aria-controls="auth-form">Crear cuenta</button>
+        </div>
+        <form id="auth-form" class="auth-form" novalidate>
+          <label class="field" data-only="register" hidden><span>Nombre</span>
+            <input type="text" id="auth-name" autocomplete="name" maxlength="60" placeholder="¿Cómo te llamas?"></label>
+          <label class="field"><span>Email</span>
+            <input type="email" id="auth-email" autocomplete="email" maxlength="254" required placeholder="tu@email.com"></label>
+          <label class="field"><span>Contraseña</span>
+            <input type="password" id="auth-password" autocomplete="current-password" maxlength="200" required minlength="8"
+                   placeholder="Mínimo 8 caracteres"></label>
+          <label class="field" data-only="code" hidden><span>Código de invitación</span>
+            <input type="text" id="auth-code" autocomplete="off" maxlength="100" placeholder="Te lo da quien te invitó"></label>
+          <p class="form-error" id="auth-error" role="alert" hidden></p>
+          <button type="submit" class="btn btn-primary btn-block" id="auth-submit">Entrar</button>
+        </form>
+      </div>
+    </section>
+
     <section class="view wardrobe-view" data-view="/armario" hidden>
       <div class="page-head wd-head">
         <div>

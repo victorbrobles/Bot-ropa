@@ -6,6 +6,7 @@ import { outfitView, setOutfitActive } from "./outfit.js";
 import { exploreView } from "./explore.js";
 import { outfitsView } from "./outfits.js";
 import { wardrobeView } from "./wardrobe.js";
+import { authView, loadSession, rememberDestination, session, sessionLost } from "./auth.js";
 
 // =============================================================== Router
 const ROUTES = {
@@ -14,7 +15,10 @@ const ROUTES = {
   "/armario": "Mi armario · Vestia",
   "/explorar": "Explorar outfits · Vestia",
   "/mis-outfits": "Mis outfits · Vestia",
+  "/entrar": "Entrar · Vestia",
 };
+// Secciones con datos personales: hace falta haber iniciado sesión.
+const PRIVATE = new Set(["/que-me-pongo", "/armario", "/explorar", "/mis-outfits"]);
 
 function currentRoute() {
   const hash = location.hash;
@@ -28,6 +32,15 @@ function currentRoute() {
 let lastPath = null;
 function navigate() {
   const { path, anchor } = currentRoute();
+  if (session.required && !session.user && PRIVATE.has(path)) {
+    rememberDestination(path);
+    location.replace("#/entrar");
+    return;
+  }
+  if (path === "/entrar" && (session.user || !session.required)) {
+    location.replace("#/");
+    return;
+  }
   document.querySelectorAll("[data-view]").forEach((v) => { v.hidden = v.dataset.view !== path; });
   document.querySelectorAll(".menu a").forEach((a) => {
     if (a.dataset.route === path) a.setAttribute("aria-current", "page");
@@ -46,6 +59,7 @@ function navigate() {
   if (path === "/armario") wardrobeView.enter();
   if (path === "/explorar") exploreView.enter();
   if (path === "/mis-outfits") outfitsView.enter();
+  if (path === "/entrar") authView.enter();
   setOutfitActive(path === "/que-me-pongo");
 }
 
@@ -74,5 +88,11 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !menu.hidden) { closeMenu(); menuBtn.focus(); }
 });
 
+window.addEventListener("vestia:unauthorized", () => {
+  if (!session.user) return;
+  sessionLost();
+  navigate();
+});
+
 window.addEventListener("hashchange", navigate);
-navigate();
+loadSession().finally(navigate);

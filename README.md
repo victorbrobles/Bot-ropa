@@ -169,6 +169,20 @@ Cuando el navegador da tu ubicación, la app muestra el nombre de la zona («Mad
 OpenStreetMap (gratis; atribución «© OpenStreetMap contributors»). Para respetar su política de uso, guarda
 el nombre por zona (~1 km) y hace como mucho una petición por segundo.
 
+## Cuentas de usuario
+
+Cada persona tiene su cuenta (email y contraseña) y solo ve y modifica **su** armario, sus fotos, sus outfits,
+su perfil de estilo y su cupo diario de IA. Con la misma cuenta ves lo mismo en el móvil y en el PC.
+
+- **El primer usuario que se registra se queda con todo lo que ya había** en la base de datos (lo creado
+  antes de que existieran las cuentas).
+- Las contraseñas se guardan con `scrypt` y sal aleatoria (nunca en claro). La sesión dura 30 días en una
+  cookie `HttpOnly`; en la base de datos solo se guarda el hash del token.
+- Tras 8 intentos fallidos desde la misma IP y email, el inicio de sesión se bloquea 15 minutos.
+- `REGISTRATION_CODE` (opcional): código de invitación necesario para crear cuenta.
+- `REQUIRE_LOGIN=false` desactiva las cuentas (cada navegador tiene sus datos con una cookie anónima).
+- Aún no hay recuperación de contraseña por email.
+
 ## Verla en el móvil
 
 **Para probar con tu Ollama (recomendado mientras desarrollas):** la app sigue en tu PC y la abres desde el
@@ -187,9 +201,10 @@ entrar: no la compartas.
 **En la misma wifi, sin túnel:** `uvicorn bot_ropa.main:app --app-dir src --host 0.0.0.0` y abre
 `http://IP-de-tu-PC:8000`. El móvil no dará la ubicación (exige HTTPS), pero puedes escribir tu ciudad.
 
-**Publicada en internet (Render), privada con usuario y contraseña:** `render.yaml` deja el despliegue
-listo ("New +" → "Blueprint"). Render te pide el usuario, la contraseña (`BASIC_AUTH_USER`,
-`BASIC_AUTH_PASSWORD`) y la clave de Anthropic. Allí no hay Ollama: usa Claude Haiku; sin clave, funciona con
+**Publicada en internet (Render):** `render.yaml` deja el despliegue listo ("New +" → "Blueprint"). Cada
+persona entra con su cuenta; opcionalmente puedes exigir un código de invitación (`REGISTRATION_CODE`) o
+añadir un candado común para toda la web (`BASIC_AUTH_USER`, `BASIC_AUTH_PASSWORD`). Render te pide además la
+clave de Anthropic. Allí no hay Ollama: usa Claude Haiku; sin clave, funciona con
 reglas. En el plan gratuito los datos se borran en cada despliegue o reinicio y el servicio se duerme si nadie
 lo usa (el primer acceso tarda un poco).
 
@@ -232,6 +247,7 @@ pytest
 
 ## API
 
+- `GET /api/auth/config`, `GET /api/auth/me`, `POST /api/auth/register|login|logout`: cuentas
 - `GET /api/options`: ánimos, ocasiones, colores y tipos de prenda
 - `GET /api/locations?q=Madrid`: buscador de zonas
 - `POST /api/outfit`: recomendación (ver `adapters/web/schemas.py`)

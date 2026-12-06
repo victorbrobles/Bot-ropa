@@ -16,7 +16,7 @@ from .adapters.persistence.sqlite_outfits import SqliteOutfitRepository
 from .adapters.persistence.sqlite_profiles import SqliteProfileRepository
 from .adapters.product_page.reader import HttpProductPageReader
 from .adapters.persistence.sqlite_wardrobe import SqliteWardrobeRepository
-from .adapters.web import explore_api, outfits_api, wardrobe_api
+from .adapters.web import auth_api, explore_api, outfits_api, wardrobe_api
 from .adapters.web.api import router
 from .application.ai_quota import AIQuota
 from .application.explore import ExploreService
@@ -105,11 +105,17 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
     app.state.settings = settings
     from .adapters.weather.reverse import ATTRIBUTION as REVERSE_ATTRIBUTION
     app.state.reverse_attribution = REVERSE_ATTRIBUTION
+    from .adapters.persistence.sqlite_users import SqliteUserRepository
+    from .application.accounts import AccountService
+    # Después de crear las demás tablas: el primer usuario hereda los datos que ya existían.
+    app.state.accounts = AccountService(SqliteUserRepository(db), settings.registration_code)
+    app.state.require_login = settings.require_login
     app.state.secure_cookies = settings.secure_cookies
     if settings.basic_auth_user and settings.basic_auth_password:
         from .adapters.web.auth import BasicAuthMiddleware
         app.add_middleware(BasicAuthMiddleware, username=settings.basic_auth_user,
                            password=settings.basic_auth_password)
+    app.include_router(auth_api.router)
     app.include_router(router)
     app.include_router(wardrobe_api.router)
     app.include_router(explore_api.router)

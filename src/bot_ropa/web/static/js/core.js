@@ -40,6 +40,10 @@ export async function api(path, options = {}) {
     headers: isForm || !options.body ? options.headers : { "Content-Type": "application/json", ...options.headers },
   });
   if (res.status === 204) return null;
+  if (res.status === 401 && !path.startsWith("/auth/")) {
+    // La sesión ha caducado: avisamos a la app para que pida iniciar sesión.
+    window.dispatchEvent(new CustomEvent("vestia:unauthorized"));
+  }
   let data = null;
   try { data = await res.json(); } catch { /* respuesta vacía */ }
   if (!res.ok) throw new Error(data?.detail && typeof data.detail === "string"

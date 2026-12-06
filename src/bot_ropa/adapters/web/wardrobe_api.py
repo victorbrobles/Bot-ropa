@@ -30,14 +30,17 @@ def get_service(request: Request) -> WardrobeService:
 
 
 def get_owner(request: Request, response: Response) -> str:
-    """Quién es el usuario.
+    """Quién es el dueño de los datos.
 
-    Con acceso por usuario y contraseña, sus datos van ligados a ese usuario (los mismos en el móvil
-    y en el PC). Sin login, a una cookie anónima del navegador."""
-    auth_user = getattr(request.state, "auth_user", None)
-    if auth_user:
-        import hashlib
-        return "u_" + hashlib.sha256(auth_user.encode()).hexdigest()[:30]
+    Con cuentas (REQUIRE_LOGIN, por defecto): el usuario que ha iniciado sesión. Sin cuentas (desarrollo
+    o tests): una cookie anónima del navegador."""
+    if request.app.state.require_login:
+        # Cuentas de usuario: cada uno ve y modifica solo lo suyo.
+        from .auth_api import current_user
+        user = current_user(request)
+        if user is None:
+            raise HTTPException(401, "Inicia sesión para continuar")
+        return user.id
     uid = request.cookies.get(COOKIE)
     if not uid or not _UID.match(uid):
         uid = secrets.token_urlsafe(24)

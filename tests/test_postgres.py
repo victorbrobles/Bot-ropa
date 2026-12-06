@@ -4,7 +4,6 @@ Se ejecutan solo si VESTIA_TEST_PG apunta a una base de datos de pruebas, p. ej.
 VESTIA_TEST_PG=postgresql://postgres@127.0.0.1:54329/vestia_test pytest tests/test_postgres.py
 """
 
-import base64
 import json
 import os
 import time
@@ -32,7 +31,7 @@ pytestmark = pytest.mark.skipif(not PG, reason="sin Postgres de pruebas (VESTIA_
 @pytest.fixture
 def db():
     database = Database(PG)
-    for table in ("wardrobe_items", "style_profiles", "saved_outfits", "ai_cache"):
+    for table in ("wardrobe_items", "style_profiles", "saved_outfits", "ai_cache", "users", "sessions"):
         database.execute(f"DROP TABLE IF EXISTS {table}")
     yield database
     database.close()
@@ -70,18 +69,34 @@ def test_repositories_on_postgres(db):
 
 
 def test_full_app_on_postgres_and_same_data_on_every_device(db, tmp_path):
-    settings = Settings(database_url=PG, basic_auth_user="victor", basic_auth_password="clave-larga")
+    settings = Settings(database_url=PG, require_login=True)
     app = create_app(settings, provider=FakeWeather(now=time.time()), product_reader=FakeProductReader(),
                      photo_storage=LocalPhotoStorage(tmp_path), llm=False)
-    auth = {"Authorization": "Basic " + base64.b64encode(b"victor:clave-larga").decode()}
-    phone, laptop = TestClient(app, headers=auth), TestClient(app, headers=auth)
+    phone, laptop = TestClient(app), TestClient(app)
+    account = {"email": "victor@example.com", "password": "clave-larga"}
+    assert phone.post("/api/auth/register", json={**account, "name": "Víctor"}).status_code == 201
+    assert laptop.post("/api/auth/login", json=account).status_code == 200
     jpeg = b"\xff\xd8\xff\xe0" + b"0" * 64
     res = phone.post("/api/wardrobe/items", data={"details": json.dumps({"name": "Sudadera", "base_type": "sudadera"})},
                      files=[("photos", ("a.jpg", jpeg, "image/jpeg"))])
     assert res.status_code == 201, res.text
-    # Con login, el armario es del usuario: el portátil ve lo que subió el móvil.
+    # Con cuenta, el armario es del usuario: el portátil ve lo que subió el móvil.
     items = laptop.get("/api/wardrobe/items").json()["items"]
     assert [i["details"]["name"] for i in items] == ["Sudadera"]
     assert laptop.get(items[0]["photos"][0]).content == jpeg
     laptop.put("/api/explore/profile", json={"styles": ["casual"]})
     assert phone.get("/api/explore/profile").json()["styles"] == ["casual"]
+
+
+def test_first_account_claims_previous_data_on_postgres(db, tmp_path):
+    def app(require_login):
+        return create_app(Settings(database_url=PG, require_login=require_login), provider=FakeWeather(now=time.time()),
+                          product_reader=FakeProductReader(), photo_storage=LocalPhotoStorage(tmp_path), llm=False)
+    before = TestClient(app(False))
+    res = before.post("/api/wardrobe/items", data={"details": json.dumps({"name": "Abrigo", "base_type": "sudadera"})})
+    assert res.status_code == 201, res.text
+    before.put("/api/explore/profile", json={"styles": ["casual"]})
+    me = TestClient(app(True))
+    assert me.post("/api/auth/register", json={"email": "v@example.com", "password": "clave-larga", "name": "V"}).status_code == 201
+    assert [i["details"]["name"] for i in me.get("/api/wardrobe/items").json()["items"]] == ["Abrigo"]
+    assert me.get("/api/explore/profile").json()["styles"] == ["casual"]

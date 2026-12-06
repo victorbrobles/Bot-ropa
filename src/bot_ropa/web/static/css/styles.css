@@ -805,3 +805,18 @@ input[type="range"] { width: 100%; accent-color: var(--primary); height: 28px; }
   font-style: italic; background: var(--surface); color: var(--primary); border: 1px solid currentColor; }
 .custom-actions { display: inline-flex; align-items: center; gap: 10px; }
 .kind-tag { margin-left: 6px; padding: 1px 6px; border-radius: 6px; font-size: 0.65rem; font-weight: 700; background: var(--sky-soft); color: var(--sky); }
+
+/* ---------------------------------------------------------------- Cuentas */
+.menu-account { display: flex; align-items: center; gap: 12px; padding: 12px; margin-top: 6px; border-top: 1px solid var(--border); }
+.menu [hidden] { display: none; }
+.menu-account-who { flex: 1; min-width: 0; }
+.menu-account-who strong { display: block; font-weight: 600; }
+.menu-account-who small { display: block; color: var(--muted); font-size: 0.85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-view { display: grid; place-items: start center; padding: 24px 0 48px; }
+.auth-view[hidden] { display: none; }
+.auth-card { width: min(440px, 100%); padding: 28px; }
+.auth-card h1 { font-size: clamp(1.8rem, 5vw, 2.3rem); font-weight: 800; margin: 4px 0 8px; }
+.auth-card .page-sub { margin-bottom: 18px; }
+.auth-tabs .tab { flex: 1; justify-content: center; }
+.auth-form { display: grid; gap: 14px; }
+.auth-form .field[hidden] { display: none; }
