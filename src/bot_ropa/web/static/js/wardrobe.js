@@ -132,6 +132,24 @@ const pct = (n) => (n === null || n === undefined ? "" : `${Number.isInteger(n) 
 const materialsText = (d) => d.materials.length
   ? d.materials.map((m) => `${m.percent ? pct(m.percent) + " " : ""}${m.fiber}`).join(" · ")
   : "Composición desconocida";
+/** Desactiva el botón y muestra «Guardando…» con un spinner mientras dura la acción. */
+async function withSpinner(button, action) {
+  if (button.disabled) return;
+  const label = [...button.childNodes];
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.replaceChildren(h("span", { class: "spinner tiny", "aria-hidden": "true" }), " Guardando…");
+  try {
+    return await action();
+  } finally {
+    if (button.isConnected) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+      button.replaceChildren(...label);
+    }
+  }
+}
+
 function emptyDetails() {
   return {
     name: "", base_type: "", brand: null, model: null, reference: null, colors: [], materials: [],
@@ -572,7 +590,7 @@ export const wardrobeView = {
         return h("a", { href: s, target: "_blank", rel: "noopener noreferrer" }, host);
       })) : null,
       h("div", { class: "flow-actions" },
-        h("button", { type: "button", class: "btn btn-primary", onclick: () => this.save(d) }, "Sí, es esta"),
+        h("button", { type: "button", class: "btn btn-primary", onclick: (e) => withSpinner(e.currentTarget, () => this.save(d)) }, "Sí, es esta"),
         h("button", { type: "button", class: "btn btn-ghost", onclick: () => this.reject() }, "No es esta"),
         h("button", { type: "button", class: "link-btn", onclick: () => this.goto("review", { draft: structuredClone(d) }) },
           "Es esta, pero quiero corregir algún dato")));
@@ -614,6 +632,8 @@ export const wardrobeView = {
 
   async save(details, source = this.flow.source, rethrow = false) {
     const f = this.flow;
+    if (!f || f.saving) return; // ya se está guardando: no duplicar
+    f.saving = true;
     const form = new FormData();
     form.append("details", JSON.stringify(details));
     form.append("source", source || "foto");
@@ -627,6 +647,7 @@ export const wardrobeView = {
       this.closeFlow();
       toast(`«${item.details.name}» guardada en tu armario`);
     } catch (err) {
+      f.saving = false;
       if (rethrow) throw err; // el formulario muestra el error junto al botón
       f.error = err.message;
       this.render();
@@ -768,14 +789,11 @@ export const wardrobeView = {
               : null;
       if (problem) { err.textContent = problem; err.hidden = false; return; }
       d.colors = d.colors.filter((c) => c.name.trim() || c.palette_id).map((c) => ({ ...c, name: c.name.trim() }));
-      submit.disabled = true;
       try {
-        await onSubmit(d);
+        await withSpinner(submit, () => onSubmit(d));
       } catch (e2) {
         err.textContent = e2.message;
         err.hidden = false;
-      } finally {
-        submit.disabled = false;
       }
     });
     return form;
