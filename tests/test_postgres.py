@@ -31,7 +31,7 @@ pytestmark = pytest.mark.skipif(not PG, reason="sin Postgres de pruebas (VESTIA_
 @pytest.fixture
 def db():
     database = Database(PG)
-    for table in ("wardrobe_items", "style_profiles", "saved_outfits", "ai_cache", "users", "sessions", "chosen_outfits"):
+    for table in ("wardrobe_items", "favorite_items", "style_profiles", "saved_outfits", "ai_cache", "users", "sessions", "chosen_outfits"):
         database.execute(f"DROP TABLE IF EXISTS {table}")
     yield database
     database.close()
@@ -47,6 +47,9 @@ def test_repositories_on_postgres(db):
     item = wardrobe.get("owner1", "i1")
     assert item.details.materials_complete and item.confidence == pytest.approx(0.8)
     assert wardrobe.get("otro", "i1") is None and not wardrobe.delete("otro", "i1")
+    wardrobe.set_favorite("owner1", "i2", True, "2026-12-03")
+    wardrobe.set_favorite("owner1", "i2", True, "2026-12-03")
+    assert wardrobe.get("owner1", "i2").favorite and not wardrobe.get("owner1", "i1").favorite
     assert wardrobe.delete("owner1", "i1") and len(wardrobe.list("owner1")) == 1
 
     profiles = SqliteProfileRepository(db)

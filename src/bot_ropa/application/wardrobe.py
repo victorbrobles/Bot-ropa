@@ -158,6 +158,12 @@ class WardrobeService:
         self._repo.update(item)
         return item
 
+    def set_favorite(self, owner_id: str, item_id: str, favorite: bool) -> WardrobeItem:
+        item = self.get(owner_id, item_id)
+        self._repo.set_favorite(owner_id, item_id, bool(favorite), _now())
+        item.favorite = bool(favorite)
+        return item
+
     def delete(self, owner_id: str, item_id: str) -> None:
         item = self.get(owner_id, item_id)
         self._repo.delete(owner_id, item_id)

@@ -174,6 +174,7 @@ class WardrobeItem:
     confidence: float | None = None
     created_at: str = ""
     updated_at: str = ""
+    favorite: bool = False  # de sus favoritas: la app las propone más a menudo
 
 
 @dataclass(frozen=True)

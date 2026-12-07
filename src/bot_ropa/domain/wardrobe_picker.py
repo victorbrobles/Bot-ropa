@@ -69,6 +69,9 @@ def _score(item: WardrobeItem, rule_item, prefs: OutfitPreferences, weather: Wea
     return score
 
 
+FAVORITE_BONUS = 1.5  # las favoritas salen más a menudo (sin quitar variedad)
+
+
 def candidates(outfit: Outfit, wardrobe: list[WardrobeItem], prefs: OutfitPreferences,
                weather: WeatherSummary, exclude: set[str] = frozenset(),
                affinity: dict[str, float] | None = None) -> dict[str, list[tuple[float, WardrobeItem]]]:
@@ -78,7 +81,8 @@ def candidates(outfit: Outfit, wardrobe: list[WardrobeItem], prefs: OutfitPrefer
     out: dict[str, list[tuple[float, WardrobeItem]]] = {}
     for rule_item in outfit.items:
         slot = rule_item.slot
-        options = [(_score(i, rule_item, prefs, weather) + (affinity or {}).get(i.id, 0), i) for i in wardrobe
+        options = [(_score(i, rule_item, prefs, weather) + (affinity or {}).get(i.id, 0)
+                    + (FAVORITE_BONUS if i.favorite else 0), i) for i in wardrobe
                    if i.id not in exclude and i.details.slot == slot and i.details.fit in ("unisex", prefs.fit if prefs.fit != "cualquiera" else i.details.fit)]
         options.sort(key=lambda x: -x[0])
         out[slot] = options[:MAX_CANDIDATES_PER_SLOT]
@@ -179,6 +183,8 @@ Reglas:
 - Una prenda por parte del cuerpo. Cubre todas las "partes_necesarias". Siempre calzado.
 - Las candidatas ya están filtradas por el tiempo, pero ten en cuenta lluvia, viento y temperaturas.
 - Ten muy en cuenta el plan, la ocasión, el estado de ánimo, el color preferido y el estilo del usuario.
+- Las prendas con "favorita": true son las que más le gustan o más se pone: úsalas con más frecuencia
+  que las demás cuando encajen, pero sin repetirlas siempre.
 - Combina los colores con criterio.
 - Si para alguna parte necesaria no hay ninguna candidata adecuada, no inventes: añádela a "missing" con
   una sugerencia breve de qué prenda le iría bien.
@@ -189,7 +195,7 @@ Reglas:
 def _describe(item: WardrobeItem) -> dict:
     d = item.details
     return {
-        "nombre": d.name, "marca": d.brand,
+        "nombre": d.name, "marca": d.brand, "favorita": item.favorite or None,
         "colores": [c.name for c in d.colors],
         "materiales": ", ".join(f"{m.percent:g}% {m.fiber}" if m.percent else m.fiber for m in d.materials) or None,
         "impermeable": d.waterproof or None,

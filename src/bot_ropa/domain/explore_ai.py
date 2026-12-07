@@ -114,6 +114,7 @@ def profile_context(profile: StyleProfile, wardrobe: list[WardrobeItem]) -> dict
             "tipos": [f"{name} ({n})" for name, n in top],
             "colores_frecuentes": [c for c, _ in sorted(colors.items(), key=lambda kv: -kv[1])[:5]],
             "marcas": sorted({i.details.brand for i in wardrobe if i.details.brand})[:15],
+            "prendas_favoritas": [i.details.name for i in wardrobe if i.favorite][:15] or None,
         },
         "ya_conoce": sorted({BRANDS[b].name for b in profile.brands} | {c.name for c in profile.custom_brands}
                             | {b.name for b in owned} | {i.details.brand for i in wardrobe if i.details.brand}),
@@ -235,12 +236,18 @@ def validate_articles(data: dict, profile: StyleProfile) -> tuple[str, list[AIAr
 
 
 def rule_articles(profile: StyleProfile, wardrobe: list[WardrobeItem], pieces: list[BasePiece],
-                  style_id: str | None, month: int) -> tuple[str, list[AIArticle]]:
+                  style_id: str | None, month: int, first_slots=()) -> tuple[str, list[AIArticle]]:
+    """`first_slots`: partes que faltan; van primero y se proponen aunque ya tengas algo parecido."""
     style = STYLES.get(style_id or "") or STYLES[style_affinity(profile, wardrobe)[0][0]]
     if pieces:
         plan = complete_outfit(pieces, profile, wardrobe, style, month)
-        arts = [AIArticle(s.article, s.slot, s.color, "", s.reason, "€€", [], [], s.links)
-                for s in plan.suggestions if not s.use_owned]
+        arts = []
+        for s in sorted(plan.suggestions, key=lambda s: s.slot not in first_slots):
+            if s.use_owned and s.slot not in first_slots:
+                continue
+            why = s.reason + (f" Ya tienes algo así en tu armario ({s.owned[0].details.name}): úsalo o busca otro." if s.use_owned and s.owned else "")
+            links = s.links or shop_links(s.article, [], profile.secondhand)
+            arts.append(AIArticle(s.article, s.slot, s.color, "", why, "€€", [], [], links))
         return f"Para completar el look en estilo {style.label.lower()}:", arts
     gaps = [g for g in wardrobe_gaps(profile, wardrobe, styles=2) if not g.owned][:6]
     arts = [AIArticle(g.article, GARMENTS[g.base_type].slot, g.color, "", f"Básico del estilo {g.style.label.lower()}",

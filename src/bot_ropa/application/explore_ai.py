@@ -16,6 +16,10 @@ from ..domain.enrichment import (
     person_page_is_relevant, site_candidates, site_is_relevant, validate_enrichment, wiki_is_relevant,
 )
 from ..domain.explore import GARMENTS, BasePiece, InvalidProfile
+from ..domain.explore_insights import (
+    BRAND_SEARCH_SYSTEM, COMPLETE_SYSTEM, GAPS_SYSTEM, GROUPS, SUMMARY_SCHEMA, SUMMARY_SYSTEM, check_complete,
+    describe_item, inspirations_context, rule_summary, validate_summary, wardrobe_stats,
+)
 from ..domain.explore_ai import (
     ARTICLES_SCHEMA, ARTICLES_SYSTEM, BRANDS_SCHEMA, BRANDS_SYSTEM, TRENDS_SCHEMA, TRENDS_SYSTEM, AIArticle,
     BrandGroup, catalog_names, pieces_context, profile_context, rule_articles, rule_brands, to_prompt,
@@ -40,6 +44,13 @@ class AIAnswer:
     model: str | None
     notice: str | None = None
     payload: dict = field(default_factory=dict)
+
+
+def stats_for_ai(stats: dict) -> dict:
+    return {"prendas": stats["total"], "favoritas": stats["favorites"],
+            "colores": [f"{c['label']} ({c['pct']}%)" for c in stats["colors"]],
+            "marcas": [f"{b['name']} ({b['count']})" for b in stats["brands"]],
+            "estilos_calculados": [s["label"] for s in stats["styles"]]}
 
 
 class ExploreAIService:
@@ -135,6 +146,95 @@ class ExploreAIService:
             elif p.get("base_type") in GARMENTS:
                 out.append(BasePiece(p["base_type"], p.get("color") if p.get("color") in COLORS else None))
         return out
+
+    # ------------------------------------------------------------- Mi estilo
+    async def summary(self, owner: str, refresh: bool = False) -> AIAnswer:
+        """Tu estilo resumido a partir de tu armario. Cambia en cuanto cambia el armario (va en la clave)."""
+        profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
+        stats = wardrobe_stats(profile, wardrobe)
+        if not wardrobe:
+            return AIAnswer("reglas", None, None, {"stats": stats, "summary": None})
+        prompt = to_prompt(armario=[describe_item(i) for i in wardrobe[:80]], resumen=stats_for_ai(stats),
+                           inspiraciones=inspirations_context(profile))
+        data, source, model, notice = await self._ask(owner, f"summary:{owner}", 30 * 24 * HOURS, refresh,
+                                                      SUMMARY_SYSTEM, prompt, SUMMARY_SCHEMA)
+        result = validate_summary(data, wardrobe) if data else None
+        if result is None:
+            if data is not None:
+                notice = "La IA no ha devuelto un resumen válido. Te mostramos uno por reglas."
+            result, source, model = rule_summary(profile, wardrobe, stats), "reglas", None
+        return AIAnswer(source, model, notice, {"stats": stats, "summary": result})
+
+    # ---------------------------------------------------- buscar marcas nuevas
+    async def brand_search(self, owner: str, query: str) -> AIAnswer:
+        query = " ".join((query or "").split())[:300]
+        if len(query) < 3:
+            raise InvalidProfile("Cuéntanos qué tipo de marcas buscas")
+        profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
+        prompt = to_prompt(peticion=query, perfil=profile_context(profile, wardrobe),
+                           catalogo_de_marcas=catalog_names(profile))
+        data, source, model, notice = await self._ask(owner, f"brandsearch:{owner}", 24 * HOURS, False,
+                                                      BRAND_SEARCH_SYSTEM, prompt, BRANDS_SCHEMA)
+        groups: list[BrandGroup] = validate_brands(data, profile, wardrobe) if data else []
+        if not groups:
+            if data is not None:
+                notice = "La IA no ha devuelto marcas válidas. Te mostramos recomendaciones por reglas."
+            elif notice is None and self._llm is None:
+                notice = "Sin IA no podemos entender tu búsqueda: te enseñamos marcas que encajan con tu estilo."
+            groups, source, model = rule_brands(profile, wardrobe), "reglas", None
+        return AIAnswer(source, model, notice, {"groups": groups})
+
+    # --------------------------------------------------------- completar outfit
+    async def complete(self, owner: str, item_ids: list[str]) -> AIAnswer:
+        profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
+        by_id = {i.id: i for i in wardrobe}
+        chosen = [by_id[i] for i in dict.fromkeys(item_ids) if i in by_id][:9]
+        if len(chosen) != len(set(item_ids)):
+            raise InvalidProfile("Alguna de esas prendas no está en tu armario")
+        try:
+            groups, missing = check_complete(chosen)
+        except ValueError as exc:
+            raise InvalidProfile(str(exc)) from exc
+        month = self._month()
+        prompt = to_prompt(
+            prendas_elegidas={GROUPS[g][0]: [describe_item(i) for i in v] for g, v in groups.items() if v},
+            falta=[GROUPS[g][0] for g in missing] or "nada: propón una capa o un complemento que lo mejore",
+            temporada=f"{SEASONS[month][0]} ({MONTHS[month - 1]})",
+            perfil=profile_context(profile, wardrobe), catalogo_de_marcas=catalog_names(profile),
+        )
+        data, source, model, notice = await self._ask(owner, f"complete:{owner}", 12 * HOURS, False,
+                                                      COMPLETE_SYSTEM, prompt, ARTICLES_SCHEMA)
+        intro, arts = validate_articles(data, profile) if data else ("", [])
+        if not arts:
+            if data is not None:
+                notice = "La IA no ha devuelto propuestas válidas. Te mostramos ideas por reglas."
+            pieces, slots = [], set()
+            for item in chosen:  # las reglas trabajan con una prenda por parte del cuerpo
+                if item.details.slot not in slots:
+                    slots.add(item.details.slot)
+                    d = item.details
+                    pieces.append(BasePiece(d.base_type, d.colors[0].palette_id if d.colors else None, item.id, d.name))
+            first = [slot for g in missing for slot in GROUPS[g][2]]
+            intro, arts = rule_articles(profile, wardrobe, pieces, None, month, first)
+            source, model = "reglas", None
+        return AIAnswer(source, model, notice, {"intro": intro, "articles": arts, "missing": missing})
+
+    # ---------------------------------------------------------- lo que te falta
+    async def gaps(self, owner: str, refresh: bool = False) -> AIAnswer:
+        profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
+        month = self._month()
+        prompt = to_prompt(armario=[describe_item(i) for i in wardrobe[:80]] or "vacío",
+                           temporada=f"{SEASONS[month][0]} ({MONTHS[month - 1]})",
+                           perfil=profile_context(profile, wardrobe), catalogo_de_marcas=catalog_names(profile))
+        data, source, model, notice = await self._ask(owner, f"gaps:{owner}", 7 * 24 * HOURS, refresh,
+                                                      GAPS_SYSTEM, prompt, ARTICLES_SCHEMA)
+        intro, arts = validate_articles(data, profile) if data else ("", [])
+        if not arts:
+            if data is not None:
+                notice = "La IA no ha devuelto propuestas válidas. Te mostramos ideas por reglas."
+            intro, arts = rule_articles(profile, wardrobe, [], None, month)
+            source, model = "reglas", None
+        return AIAnswer(source, model, notice, {"intro": intro, "articles": arts})
 
     # ------------------------------------------------------------ tendencias
     async def trends(self, owner: str, refresh: bool = False) -> AIAnswer:

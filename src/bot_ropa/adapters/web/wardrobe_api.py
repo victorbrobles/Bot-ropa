@@ -184,6 +184,19 @@ async def update_item(item_id: str, details: dict = Body(...), owner: str = Depe
     return _item(item)
 
 
+class FavoriteIn(BaseModel):
+    favorite: bool
+
+
+@router.put("/items/{item_id}/favorite")
+async def set_favorite(item_id: str, body: FavoriteIn, owner: str = Depends(get_owner),
+                       service: WardrobeService = Depends(get_service)):
+    try:
+        return _item(service.set_favorite(owner, item_id, body.favorite))
+    except NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
 @router.post("/items/{item_id}/product-photo")
 async def add_product_photo(item_id: str, owner: str = Depends(get_owner),
                             service: WardrobeService = Depends(get_service)):
@@ -237,6 +250,7 @@ def _item(item: WardrobeItem) -> dict:
         "confidence": item.confidence,
         "created_at": item.created_at,
         "updated_at": item.updated_at,
+        "favorite": item.favorite,
     }
 
 

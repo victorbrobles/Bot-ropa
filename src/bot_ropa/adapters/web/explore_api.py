@@ -68,6 +68,14 @@ async def feed(month: int | None = Query(None, ge=1, le=12), owner: str = Depend
     }
 
 
+@router.get("/groups")
+async def groups():
+    """Partes del cuerpo para «Completar outfit»."""
+    from ...domain.explore_insights import GROUPS
+    return {"groups": [{"id": g, "label": label, "icon": icon, "slots": list(slots)}
+                       for g, (label, icon, slots) in GROUPS.items()]}
+
+
 @router.get("/brands")
 async def brands(owner: str = Depends(get_owner), service: ExploreService = Depends(get_service)):
     return {"brands": [_pick(p) for p in service.brands(owner)]}
@@ -178,7 +186,10 @@ async def ai_status(ai=Depends(get_ai)):
 
 @router.post("/ai/brands")
 async def ai_brands(body: AIBrandsIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
-    a = await ai.brands(owner, body.refresh)
+    return _groups(await ai.brands(owner, body.refresh))
+
+
+def _groups(a) -> dict:
     return {**_meta(a), "groups": [{"title": g.title, "brands": [{
         "name": b.name, "why": b.why, "price_label": b.price,
         "styles": [{"id": s, "label": STYLES[s].label} for s in b.styles],
@@ -194,12 +205,66 @@ async def ai_articles(body: AIArticlesIn, owner: str = Depends(get_owner), ai=De
         a = await ai.articles(owner, body.query, [p.model_dump() for p in body.pieces], body.style, body.refresh)
     except InvalidProfile as exc:
         raise HTTPException(422, str(exc)) from exc
+    return _articles(a)
+
+
+def _articles(a) -> dict:
     from ...domain.explore_ai import SLOT_NAMES
     return {**_meta(a), "intro": a.payload["intro"], "articles": [{
         "name": x.name, "slot": x.slot, "slot_label": SLOT_NAMES[x.slot], "color": _color(x.color),
         "description": x.description, "why": x.why, "price_label": x.price,
         "brands": [b.name for b in x.brands] + x.other_brands, "links": x.links,
     } for x in a.payload["articles"]]}
+
+
+# ------------------------------------------------------- Explorar (rediseño)
+class SearchIn(BaseModel):
+    query: str = Field(min_length=3, max_length=300)
+
+
+class CompleteAIIn(BaseModel):
+    item_ids: list[str] = Field(min_length=2, max_length=9)
+
+
+@router.post("/ai/summary")
+async def ai_summary(body: AIBrandsIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    """Mi estilo: datos del armario y el resumen de la IA."""
+    a = await ai.summary(owner, body.refresh)
+    s = a.payload["summary"]
+    return {**_meta(a), "stats": a.payload["stats"], "summary": None if s is None else {
+        "title": s.title, "summary": s.summary,
+        "styles": [{"id": sid, "label": STYLES[sid].label, "emoji": STYLES[sid].emoji, "why": why} for sid, why in s.styles],
+        "signature": s.signature, "colors_note": s.colors_note, "brands_note": s.brands_note, "tips": s.tips,
+    }}
+
+
+@router.get("/similar-brands")
+async def similar_brands(owner: str = Depends(get_owner), service: ExploreService = Depends(get_service)):
+    picks, has_reference = service.similar_brands(owner)
+    return {"has_reference": has_reference, "brands": [_pick(p) for p in picks]}
+
+
+@router.post("/ai/brand-search")
+async def ai_brand_search(body: SearchIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    try:
+        return _groups(await ai.brand_search(owner, body.query))
+    except InvalidProfile as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@router.post("/ai/complete")
+async def ai_complete(body: CompleteAIIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    from ...domain.explore_insights import GROUPS
+    try:
+        a = await ai.complete(owner, body.item_ids)
+    except InvalidProfile as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {**_articles(a), "missing": [GROUPS[g][0] for g in a.payload["missing"]]}
+
+
+@router.post("/ai/gaps")
+async def ai_gaps(body: AIBrandsIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    return _articles(await ai.gaps(owner, body.refresh))
 
 
 @router.post("/ai/trends")

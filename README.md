@@ -10,7 +10,7 @@ Asistente que mira el tiempo de tu zona y te recomienda qué ponerte.
 | **¿Qué me pongo?**: outfit según el tiempo, el ánimo, las horas fuera, el cambio de zona, el color, la ocasión y el tipo de prenda | ✅ |
 | **Mi armario**: alta por foto, enlace o descripción con identificación automática (marca, modelo, colores y composición), confirmación y edición | ✅ |
 | **Mis outfits**: guarda looks con foto y descripción; describe tu plan y te recomienda cuál ponerte (búsqueda con sinónimos) | ✅ |
-| **Explorar outfits**: perfil de estilo (estilos, marcas, referentes, presupuesto), looks para ti con tu ropa, completar un look, descubrir marcas, básicos que te faltan y novedades | ✅ |
+| **Explorar outfits**: Mi estilo (resumen de tu armario con IA), tus favoritas, tus inspiraciones, explorar marcas, completar outfit y lo que te falta | ✅ |
 
 ## Arquitectura (hexagonal)
 
@@ -90,21 +90,30 @@ de pago. El modelo exacto viene del enlace del producto.
 De momento cada armario va ligado a una cookie anónima del navegador. Si se borra la cookie, se pierde
 el acceso al armario. Cuando haya cuentas de usuario se asociará a la cuenta.
 
-## Explorar outfits: cómo recomienda (sin coste)
+## Explorar outfits
 
-- **Perfil de estilo:** estilos favoritos, marcas (del catálogo o escritas a mano), referentes de estilo,
-  presupuesto, preferencia por marcas sostenibles o por la segunda mano, y tipo de prenda.
-- **Afinidad:** cada estilo suma puntos según lo que eliges (lo que más pesa), tus referentes, tus marcas
-  y la ropa que ya tienes en el armario.
-- **Looks para ti:** looks de temporada para tus estilos principales, construidos alrededor de tus
-  propias prendas.
-- **Completar un look:** eliges prendas (tuyas o genéricas) y te propone el resto con colores que
-  combinan. Si ya tienes algo que sirve, te lo propone antes que comprar.
-- **Marcas y básicos:** marcas nuevas que encajan contigo (con el motivo) y los básicos de tu estilo que
-  aún no tienes.
+Seis pestañas, todas conectadas: salen de tu armario (con tus favoritas) y de tus inspiraciones, así que
+cambian en cuanto añades una prenda, marcas una favorita o eliges una marca o un referente.
+
+- **Mi estilo** (la principal): la IA resume tu estilo a partir de tus prendas: estilos principales, prendas
+  que te definen, colores, marcas y consejos. Los datos (prendas, favoritas, colores, marcas, peso de cada
+  estilo) se calculan sin IA. El resumen se guarda en caché y se rehace solo cuando cambia el armario.
+- **Tus favoritos:** marcas con un corazón las prendas que más te gustan o te pones. En «¿Qué me pongo?» suman
+  puntos al elegir candidatas (`FAVORITE_BONUS`) y la IA sabe cuáles son, para proponerlas más a menudo.
+  También pesan más en Mi estilo y en lo que te falta.
+- **Tus inspiraciones:** estilos y corrientes, marcas favoritas, referentes, texto libre y preferencias
+  (presupuesto, sostenible, segunda mano). Se usan en todas las recomendaciones.
+- **Explorar marcas:** primero, marcas parecidas a las de tu armario y a tus favoritas (por reglas, con el
+  motivo); después, un buscador donde describes lo que buscas y la IA te propone marcas que no conoces.
+- **Completar outfit:** eliges prendas de tu armario en al menos dos de las tres partes (arriba, abajo,
+  calzado) y la IA te propone prendas genéricas que combinan, empezando por la parte que falta, con marcas y
+  enlaces de búsqueda para encontrarlas.
+- **Lo que te falta:** la IA revisa todas tus prendas y propone prendas genéricas que no tienes y que te
+  darían más variedad, diciendo con qué prendas tuyas combinarían.
 - **Dónde comprar:** son enlaces de búsqueda en la web de cada marca (vía Google), en Google Shopping y,
-  si te interesa, en Vinted. No se extraen datos de las tiendas. En el futuro estos enlaces podrían ser
-  de afiliado.
+  si te interesa, en Vinted. No se extraen datos de las tiendas.
+
+Sin IA, todo funciona con reglas (afinidad de estilos, catálogo de marcas y básicos de cada estilo).
 
 Los datos de estilos, ~120 marcas y ~75 referentes (influencers españoles e internacionales, famosos e iconos)
 están en `domain/style_catalog.py` y son orientativos.
@@ -145,14 +154,13 @@ Proveedores (`LLM_PROVIDER` en `.env`):
 Cada usuario tiene un límite diario de consultas con IA (`AI_DAILY_LIMIT`), compartido por todas las
 funciones con IA.
 
-### Explorar con IA (pestaña «Asistente»)
+### Explorar con IA: detalles
 
 - **Ideas de artículos:** pides algo con tus palabras («algo para una boda de invierno») y propone prendas
   concretas, con color, motivo, precio orientativo y enlaces de búsqueda. También en «Completar un look».
 - **Marcas:** parecidas a tus favoritas, otras que quizá no conoces y algunas para tu estilo. Las que no están
   en el catálogo se marcan como «sugerida por la IA» y se enlazan con una búsqueda, nunca con una URL inventada.
 - **Tendencias del mes:** se generan una vez al mes y se comparten entre todos los usuarios.
-- **Mi estilo** tiene un campo de inspiraciones en texto libre que la IA tiene en cuenta.
 - **Marcas y personas añadidas a mano:** se buscan pruebas reales: primero la web oficial probable de la
   marca (`nombre.com`, `nombre.es`…, solo si el título coincide y habla de ropa), luego Wikipedia (solo si el
   artículo es de verdad sobre eso), Wikidata (fichas cortas que cubren a muchos más influencers, probando
@@ -252,7 +260,8 @@ pytest
 - `GET /api/locations?q=Madrid`: buscador de zonas
 - `POST /api/outfit`: recomendación (ver `adapters/web/schemas.py`)
 - `POST /api/wardrobe/analyze`: analizar una prenda (JSON: `label_text`, `brand_lines`, `photo_colors`, `product_url`, `description`)
-- `GET /api/explore/catalog`, `GET|PUT /api/explore/profile`, `GET /api/explore/feed`, `GET /api/explore/brands`, `POST /api/explore/complete`
+- `GET /api/explore/catalog`, `GET|PUT /api/explore/profile`, `GET /api/explore/similar-brands`, `POST /api/explore/ai/summary|brand-search|complete|gaps`
+- `PUT /api/wardrobe/items/{id}/favorite`: marcar o quitar una favorita
 - `GET|POST /api/outfits`, `PUT|DELETE /api/outfits/{id}`, `POST /api/outfits/{id}/worn`, `POST /api/outfits/search`
 - `GET|POST /api/wardrobe/items`, `PUT|DELETE /api/wardrobe/items/{id}`, `GET /api/wardrobe/items/{id}/photos/{n}`
 
