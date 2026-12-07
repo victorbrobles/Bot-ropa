@@ -15,9 +15,10 @@ from bot_ropa.adapters.persistence.sqlite_wardrobe import SqliteWardrobeReposito
 from bot_ropa.config import Settings
 from bot_ropa.domain.explore import StyleProfile
 from bot_ropa.domain.explore_insights import (
-    BRAND_SEARCH_SYSTEM, COMPLETE_SYSTEM, GAPS_SYSTEM, SUMMARY_SYSTEM, check_complete, similar_brands,
+    COMPLETE_SYSTEM, GAPS_SYSTEM, SUMMARY_SYSTEM, check_complete, similar_brands,
     validate_summary, wardrobe_stats,
 )
+from bot_ropa.domain.brand_explorer import BRAND_EXPLORE_SYSTEM, rule_explore, validate_explore
 from bot_ropa.domain.recommender import OutfitPreferences, Recommender
 from bot_ropa.domain.wardrobe_picker import _describe, candidates
 from bot_ropa.main import create_app
@@ -32,8 +33,15 @@ SUMMARY = {"title": "Casual minimalista", "summary": "Vistes sencillo y limpio."
 ARTICLES = {"intro": "Te falta calzado", "articles": [
     {"name": "Mocasines de piel marrón", "slot": "calzado", "color": "marron", "description": "Con chinos",
      "why": "Combina con tus vaqueros", "price": "€€", "brands": ["Massimo Dutti"]}]}
-BRANDS = {"groups": [{"title": "Sastrería italiana", "brands": [
-    {"name": "Boglioli", "why": "Americanas desestructuradas", "price": "€€€", "styles": ["clasico"]}]}]}
+BRANDS = {"intro": "Para ti", "brands": [
+    {"name": "Boglioli", "why": "Americanas desestructuradas", "price": "€€€", "styles": ["clasico"], "similar_to": ""},
+    {"name": "Arket", "why": "Básicos", "price": "€", "styles": [], "similar_to": "cos"},  # catálogo: €€
+    {"name": "Marca Barata", "why": "Básicos baratos", "price": "€", "styles": ["casual"], "similar_to": "zara"},
+    {"name": "COS", "why": "ya la tiene", "price": "€€", "styles": [], "similar_to": ""},
+    {"name": "Ya Vista", "why": "repetida", "price": "€", "styles": [], "similar_to": ""}],
+    "shops": [{"name": "asos", "why": "De todo", "price": "€", "kind": "multimarca"},
+              {"name": "Farfetch", "why": "Lujo", "price": "€€€", "kind": "lujo"},
+              {"name": "Tienda Rara", "why": "Nicho", "price": "€", "kind": "nicho"}]}
 
 
 class FakeLLM:
@@ -44,7 +52,7 @@ class FakeLLM:
 
     async def complete_json(self, system, user, schema, images=None):
         self.calls.append((system, json.loads(user)))
-        data = {SUMMARY_SYSTEM: SUMMARY, BRAND_SEARCH_SYSTEM: BRANDS}.get(system, ARTICLES)
+        data = {SUMMARY_SYSTEM: SUMMARY, BRAND_EXPLORE_SYSTEM: BRANDS}.get(system, ARTICLES)
         return LLMResult(data, self.model, 10, 10, 0.0)
 
 
@@ -144,14 +152,39 @@ def test_similar_brands_cite_owned_and_favorite_brands():
     assert any(r.startswith("Parecida a") for p in picks for r in p.reasons)
 
 
-def test_brand_search_endpoint(tmp_path):
+def test_validate_explore_respects_price_known_and_already_seen():
+    wardrobe = [item("a", "camiseta", brand="COS")]
+    res = validate_explore(BRANDS, StyleProfile(), wardrobe, [1], ["ya vista"])
+    names = [f.name for f in res["brands"]]
+    assert names == ["Marca Barata"]  # Boglioli y Arket no son €; COS ya la tiene; «Ya Vista» ya se vio
+    assert res["shops"][0].name == "ASOS" and res["shops"][0].url == "https://www.asos.com"
+    assert [s.name for s in res["shops"]] == ["ASOS", "Tienda Rara"]
+    assert res["shops"][1].url is None and "Tienda+Rara" in res["shops"][1].search_url
+    every = validate_explore(BRANDS, StyleProfile(), wardrobe, [], [])
+    assert [f.name for f in every["brands"]][:3] == ["Boglioli", "Arket", "Marca Barata"]
+    assert every["brands"][1].similar_to == "COS" and every["brands"][2].similar_to == ""
+
+
+def test_rule_explore_filters_price_and_excludes_seen():
+    wardrobe = [item("a", "camiseta", brand="Zara")]
+    first = rule_explore(StyleProfile(), wardrobe, [1], [])
+    assert first["brands"] and all(f.price == 1 for f in first["brands"] + first["shops"])
+    seen = [f.name for f in first["brands"] + first["shops"]]
+    second = rule_explore(StyleProfile(), wardrobe, [1], seen)
+    assert not {f.name for f in second["brands"] + second["shops"]} & set(seen)
+
+
+def test_brand_explore_endpoint_uses_smart_model(tmp_path):
     llm = FakeLLM()
     c = client(tmp_path, llm)
-    res = c.post("/api/explore/ai/brand-search", json={"query": "sastrería italiana desenfadada"}).json()
-    assert res["source"] == "ia" and res["groups"][0]["brands"][0]["name"] == "Boglioli"
-    assert llm.calls[-1][1]["peticion"] == "sastrería italiana desenfadada"
-    assert c.post("/api/explore/ai/brand-search", json={"query": "x"}).status_code == 422
-    assert c.get("/api/explore/similar-brands").json()["has_reference"] is False
+    res = c.post("/api/explore/ai/brand-explore", json={"query": "sastrería", "prices": [3], "exclude": ["Ya Vista"]}).json()
+    assert res["source"] == "ia" and [b["name"] for b in res["brands"]] == ["Boglioli", "COS"]
+    assert [s["name"] for s in res["shops"]] == ["Farfetch"] and res["shops"][0]["kind_label"] == "Lujo"
+    sent = llm.calls[-1]
+    assert sent[0] == BRAND_EXPLORE_SYSTEM and sent[1]["peticion"] == "sastrería"
+    assert sent[1]["ya_recomendadas"] == ["Ya Vista"] and "€€€" in sent[1]["precio_buscado"][0]
+    rules = client(tmp_path / "r").post("/api/explore/ai/brand-explore", json={"prices": [2]}).json()
+    assert rules["source"] == "reglas" and all(b["price"] == 2 for b in rules["brands"])
 
 
 # ------------------------------------------------------------ completar

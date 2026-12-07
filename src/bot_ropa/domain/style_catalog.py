@@ -359,6 +359,14 @@ BRANDS: dict[str, Brand] = {b.id: b for b in [
     _b("wallapop", "Wallapop", "wallapop.com", 1, "", sustainable=True, kind="segunda_mano"),
     _b("vestiaire", "Vestiaire Collective", "vestiairecollective.com", 3, "", sustainable=True, kind="segunda_mano"),
     _b("micolet", "Micolet", "micolet.com", 1, "", sustainable=True, kind="segunda_mano"),
+    _b("el_corte_ingles", "El Corte Inglés", "elcorteingles.es", 2, "", kind="multimarca"),
+    _b("about_you", "About You", "aboutyou.es", 2, "", kind="multimarca"),
+    _b("end_clothing", "END. Clothing", "endclothing.com", 3, "", kind="multimarca"),
+    _b("ssense", "SSENSE", "ssense.com", 3, "", kind="multimarca"),
+    _b("mytheresa", "Mytheresa", "mytheresa.com", 3, "", kind="multimarca"),
+    _b("zalando_lounge", "Zalando Lounge", "zalando-lounge.es", 1, "", kind="multimarca"),
+    _b("privalia", "Privalia", "privalia.com", 1, "", kind="multimarca"),
+    _b("humana", "Humana Vintage", "humana-second-hand.es", 1, "", sustainable=True, kind="segunda_mano"),
 ]}
 
 

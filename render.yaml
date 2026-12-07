@@ -22,6 +22,8 @@ services:
         value: anthropic  # Claude por API (Ollama no está disponible en Render)
       - key: ANTHROPIC_MODEL
         value: claude-haiku-5-5
+      - key: ANTHROPIC_EXPLORE_MODEL  # modelo superior solo para «Explorar marcas»
+        value: claude-sonnet-5-5
       - key: AI_DAILY_LIMIT
         value: "40"
       - key: SECURE_COOKIES

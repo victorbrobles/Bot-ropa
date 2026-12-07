@@ -160,14 +160,6 @@ def rule_summary(profile: StyleProfile, wardrobe: list[WardrobeItem], stats: dic
 
 
 # ============================================================ Explorar marcas
-BRAND_SEARCH_SYSTEM = BASE_RULES + """
-El usuario describe qué tipo de marcas busca. Recomiéndale entre 5 y 8 marcas reales que encajen con lo
-que pide y, en lo posible, con su perfil (estilo, presupuesto, armario). Prioriza marcas que probablemente
-NO conozca (nicho, independientes, europeas, españolas) frente a las muy masivas, y no repitas las de
-"ya_conoce". Devuelve un único grupo cuyo "title" resuma la búsqueda en pocas palabras.
-"why": una frase concreta que explique por qué encaja con lo que ha pedido."""
-
-
 def similar_brands(profile: StyleProfile, wardrobe: list[WardrobeItem], limit: int = 12):
     """Marcas parecidas a las que ya tienes en el armario y a tus favoritas (por reglas, al instante)."""
     picks = discover_brands(profile, wardrobe, limit=60)

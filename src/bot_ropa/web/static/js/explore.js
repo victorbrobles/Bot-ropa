@@ -81,8 +81,8 @@ export const exploreView = {
   loading: true,
   summary: null, summaryBusy: false,
   favFilter: "todas",
-  similar: null, brandFilter: { price: null }, similarAll: false,
-  search: { query: "", busy: false, result: null },
+  brandPrices: null,
+  brandsState: { similar: { result: null, busy: false, seen: [], round: 0 }, search: { query: "", result: null, busy: false, seen: [], round: 0 } },
   complete: { ids: new Set(), busy: false, result: null },
   gaps: null, gapsBusy: false,
 
@@ -122,10 +122,10 @@ export const exploreView = {
   },
 
   /** Algo de tus gustos ha cambiado: se recalcula al volver a cada pestaña. */
-  invalidate() {
+  invalidate({ brands = true } = {}) {
     this.summary = null;
-    this.similar = null;
     this.gaps = null;
+    if (brands && !this.brandsState.similar.busy) this.brandsState.similar = { result: null, busy: false, seen: [], round: 0 };
   },
 
   setTab(id) {
@@ -314,34 +314,15 @@ export const exploreView = {
 
   // ---------------------------------------------------------- Explorar marcas
   brandCard(b) {
-    const fav = this.profile.brands.includes(b.id);
-    return h("article", { class: "card brand-card" },
-      h("div", { class: "brand-head" },
-        h("span", { class: "brand-logo", "aria-hidden": "true" }, b.name.replace(/[^A-Za-z0-9&]/g, "").slice(0, 2).toUpperCase()),
-        h("div", {}, h("strong", {}, b.name), h("span", { class: "muted small" }, ` ${b.price_label}`, b.sustainable ? " · 🌱 Sostenible" : ""))),
-      h("div", { class: "chips" }, b.styles.map((s) => h("span", { class: "chip static small-chip" }, s.label))),
-      b.reasons ? h("ul", { class: "reasons" }, b.reasons.map((r) => h("li", {}, r))) : null,
-      h("div", { class: "brand-actions" },
-        h("a", { class: "btn btn-ghost btn-small", href: b.url, target: "_blank", rel: "noopener noreferrer" }, "Visitar web ↗"),
-        h("button", { type: "button", class: "btn btn-small " + (fav ? "btn-ghost" : "btn-primary"),
-          onclick: () => this.toggleBrand(b.id) }, fav ? "♥ En tus marcas" : "♡ Me gusta")));
-  },
-
-  async toggleBrand(id) {
-    const brands = this.profile.brands.includes(id) ? this.profile.brands.filter((b) => b !== id) : [...this.profile.brands, id];
-    await this.saveProfile({ ...this.profile, brands }, { quiet: true });
-    toast(brands.includes(id) ? "Añadida a tus marcas favoritas" : "Quitada de tus marcas favoritas");
-  },
-
-  aiBrandCard(b) {
     const fav = b.in_catalog ? this.profile.brands.includes(b.id) : this.profile.custom_brands.some((c) => c.name === b.name);
     return h("article", { class: "card brand-card" },
       h("div", { class: "brand-head" },
         h("span", { class: "brand-logo", "aria-hidden": "true" }, b.name.replace(/[^A-Za-z0-9&]/g, "").slice(0, 2).toUpperCase()),
-        h("div", {}, h("strong", {}, b.name), h("span", { class: "muted small" }, ` ${b.price_label}`, b.sustainable ? " · 🌱" : ""))),
-      b.in_catalog ? null : h("span", { class: "badge badge-warn" }, "Sugerida por la IA: compruébala"),
+        h("div", {}, h("strong", {}, b.name), h("span", { class: "muted small" }, ` ${b.price_label}`, b.sustainable ? " · 🌱 Sostenible" : ""))),
+      b.similar_to ? h("span", { class: "badge badge-live" }, `Parecida a ${b.similar_to}`) : null,
       b.styles.length ? h("div", { class: "chips" }, b.styles.map((s) => h("span", { class: "chip static small-chip" }, s.label))) : null,
       b.why ? h("p", { class: "small" }, b.why) : null,
+      b.in_catalog ? null : h("p", { class: "muted tiny-text" }, "✨ Sugerida por la IA: compruébala antes de comprar"),
       h("div", { class: "brand-actions" },
         h("a", { class: "btn btn-ghost btn-small", href: b.url || b.search_url, target: "_blank", rel: "noopener noreferrer" },
           b.url ? "Visitar web ↗" : "Buscarla ↗"),
@@ -355,61 +336,97 @@ export const exploreView = {
         } }, fav ? "♥ En tus marcas" : "♡ Me gusta")));
   },
 
-  async runSearch() {
-    const s = this.search;
-    if (s.query.trim().length < 3) return toast("Cuéntanos qué tipo de marcas buscas");
-    s.busy = true;
+  shopCard(s) {
+    return h("a", { class: "card shop-card", href: s.url || s.search_url, target: "_blank", rel: "noopener noreferrer" },
+      h("div", { class: "row-between" },
+        h("strong", {}, s.name, " ↗"),
+        h("span", { class: "muted small" }, s.price_label)),
+      h("span", { class: "badge" }, s.kind_label || "Tienda online"),
+      s.why ? h("p", { class: "small muted" }, s.why) : null);
+  },
+
+  /** Pide marcas. `more`: otras distintas a las ya vistas (las de ahora pasan a «vistas»). */
+  async runBrands(kind, more = false) {
+    const st = this.brandsState[kind];
+    if (kind === "search" && st.query.trim().length < 3) return toast("Cuéntanos qué tipo de marcas buscas");
+    if (more && st.result) st.seen = [...st.seen, ...st.result.brands.map((b) => b.name), ...st.result.shops.map((s) => s.name)];
+    if (!more) st.seen = [];
+    st.busy = true;
     this.render();
     try {
-      s.result = await api("/explore/ai/brand-search", { method: "POST", body: JSON.stringify({ query: s.query.trim() }) });
+      st.result = await api("/explore/ai/brand-explore", { method: "POST", body: JSON.stringify({
+        query: kind === "search" ? st.query.trim() : null, prices: this.brandPrices, exclude: st.seen.slice(-150) }) });
+      st.round = more ? st.round + 1 : 1;
     } catch (err) {
       toast(err.message);
     }
-    s.busy = false;
+    st.busy = false;
+    if (this.tab === "marcas") this.render();
+    if (kind === "search" || more) $(`#brands-${kind}`)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  },
+
+  brandResults(kind) {
+    const st = this.brandsState[kind];
+    const r = st.result;
+    if (!r) return st.busy ? waiting("La IA está buscando marcas para ti… puede tardar unos segundos.") : null;
+    const seenCount = st.seen.length;
+    return h("section", { id: `brands-${kind}`, class: `ex-stack ${st.busy ? "updating" : ""}` },
+      h("div", { class: "row-between" }, h("p", { class: "small" }, r.intro || ""), sourceBadge(r)),
+      notice(r),
+      r.brands.length ? h("div", { class: "brand-grid" }, r.brands.map((b) => this.brandCard(b)))
+        : h("p", { class: "muted" }, "No hemos encontrado más marcas con ese precio. Prueba con otro precio o empieza de nuevo."),
+      r.shops.length ? h("h3", { class: "subhead" }, "🛍️ Tiendas online donde encontrarlas") : null,
+      r.shops.length ? h("div", { class: "shop-grid" }, r.shops.map((s) => this.shopCard(s))) : null,
+      h("div", { class: "flow-actions" },
+        h("button", { type: "button", class: "btn btn-primary", disabled: st.busy, onclick: () => this.runBrands(kind, true) },
+          st.busy ? "Buscando…" : "↻ Otras marcas"),
+        seenCount ? h("button", { type: "button", class: "link-btn small", disabled: st.busy, onclick: () => this.runBrands(kind, false) },
+          "Empezar de nuevo") : null),
+      seenCount ? h("p", { class: "muted tiny-text" }, `Ya has visto ${seenCount}: no te las volveremos a recomendar en esta búsqueda.`) : null);
+  },
+
+  setBrandPrices(prices) {
+    this.brandPrices = prices;
+    storage.set("brandPrices", prices);
+    this.brandsState.similar = { result: null, busy: false, seen: [], round: 0 };
+    this.brandsState.search.result = null;
+    this.brandsState.search.seen = [];
     this.render();
-    $("#brand-search-result")?.scrollIntoView({ behavior: "smooth", block: "start" });
   },
 
   marcas() {
-    if (!this.similar) {
-      api("/explore/similar-brands").then((d) => { this.similar = d; if (this.tab === "marcas") this.render(); })
-        .catch((e) => toast(e.message));
-    }
-    const f = this.brandFilter;
-    const s = this.search;
-    const list = this.similar?.brands.filter((b) => !f.price || b.price === f.price) || [];
+    if (!this.brandPrices) this.brandPrices = storage.get("brandPrices", null) || [...this.profile.budget];
+    const sim = this.brandsState.similar;
+    const s = this.brandsState.search;
+    if (!sim.result && !sim.busy) this.runBrands("similar");
+    const p = this.brandPrices;
+    const PRICES = [[1, "€", "Económico"], [2, "€€", "Precio medio"], [3, "€€€", "Premium"]];
     const input = h("textarea", { rows: 2, maxlength: 300, "aria-label": "Qué marcas buscas",
       placeholder: "p. ej. «marcas de punto de calidad, sencillas, que no sean muy caras»" }, s.query);
     input.addEventListener("input", () => { s.query = input.value; });
-    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.runSearch(); } });
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); this.runBrands("search"); } });
     return h("div", { class: "ex-stack" },
+      h("section", { class: "card ex-card" },
+        h("h2", {}, "¿Qué precio buscas?"),
+        h("div", { class: "chips" },
+          h("button", { type: "button", class: "chip", "aria-pressed": String(!p.length), onclick: () => this.setBrandPrices([]) }, "Cualquiera"),
+          PRICES.map(([id, sym, label]) => h("button", { type: "button", class: "chip", "aria-pressed": String(p.includes(id)),
+            onclick: () => this.setBrandPrices(p.includes(id) ? p.filter((x) => x !== id) : [...p, id].sort()) },
+          h("strong", {}, sym), " ", label))),
+        h("p", { class: "muted tiny-text" }, "€ hasta ~30 € por prenda básica · €€ ~30-100 € · €€€ más de 100 €. Orientativo.")),
       h("section", { class: "ex-stack" },
         h("h2", { class: "ex-title" }, "Parecidas a las tuyas"),
-        h("p", { class: "muted small" }, this.similar?.has_reference === false
-          ? "Aún no sabemos qué marcas te gustan: te enseñamos las que encajan con tu estilo. Añade la marca a tus prendas o elige tus marcas favoritas en «Tus inspiraciones»."
-          : "Marcas que no tienes y que se parecen a las de tu armario y a tus favoritas. Precios orientativos."),
-        h("div", { class: "chips" }, [null, 1, 2, 3].map((p) => h("button", { type: "button", class: "chip", "aria-pressed": String(f.price === p),
-          onclick: () => { f.price = p; this.render(); } }, p ? "€".repeat(p) : "Cualquier precio"))),
-        !this.similar ? h("div", { class: "skeleton", style: { height: "200px" } })
-          : list.length ? h("div", { class: "brand-grid" }, (this.similarAll ? list : list.slice(0, 6)).map((b) => this.brandCard(b)))
-            : h("p", { class: "muted" }, "No hay marcas con ese precio. Prueba con otro."),
-        list.length > 6 ? h("button", { type: "button", class: "btn btn-ghost btn-small",
-          onclick: () => { this.similarAll = !this.similarAll; this.render(); } },
-        this.similarAll ? "Ver menos" : `Ver más (${list.length - 6})`) : null),
+        h("p", { class: "muted small" }, "Marcas que se parecen a las de tu armario y a tus favoritas, y tiendas online donde encontrarlas."),
+        this.brandResults("similar")),
       h("section", { class: "card ex-card ai-ask" },
         h("h2", {}, "Descubre marcas nuevas"),
-        h("p", { class: "muted small" }, "Escribe con tus palabras qué buscas y la IA te recomendará marcas que seguramente no conoces, teniendo en cuenta tu estilo y tu presupuesto."),
+        h("p", { class: "muted small" }, "Escribe con tus palabras qué buscas y la IA te recomendará marcas y tiendas que seguramente no conoces, en el precio que has elegido."),
         input,
         h("div", { class: "chips" }, BRAND_EXAMPLES.map((ex) => h("button", { type: "button", class: "chip small-chip",
-          onclick: () => { s.query = ex; this.runSearch(); } }, ex))),
-        h("button", { type: "button", class: "btn btn-primary", disabled: s.busy, onclick: () => this.runSearch() },
+          onclick: () => { s.query = ex; this.runBrands("search"); } }, ex))),
+        h("button", { type: "button", class: "btn btn-primary", disabled: s.busy, onclick: () => this.runBrands("search") },
           s.busy ? "Buscando…" : "Buscar marcas")),
-      s.busy && !s.result ? waiting("La IA está buscando marcas para ti…") : null,
-      s.result ? h("section", { id: "brand-search-result", class: `ex-stack ${s.busy ? "updating" : ""}` },
-        notice(s.result),
-        s.result.groups.map((g) => h("div", { class: "ex-stack" },
-          h("div", { class: "row-between" }, h("h2", { class: "ex-title" }, g.title), sourceBadge(s.result)),
-          h("div", { class: "brand-grid" }, g.brands.map((b) => this.aiBrandCard(b)))))) : null);
+      this.brandResults("search"));
   },
 
   // ------------------------------------------------------- Completar outfit
@@ -758,8 +775,8 @@ export const exploreView = {
   async saveProfile(profile, { quiet = false } = {}) {
     try {
       this.profile = await api("/explore/profile", { method: "PUT", body: JSON.stringify(profile) });
-      this.invalidate(); // tus gustos han cambiado: se recalculan estilo, marcas e ideas
-      this.search.result = null;
+      // Tus gustos han cambiado: se recalculan estilo e ideas (y las marcas, salvo al darle a «Me gusta»).
+      this.invalidate({ brands: !quiet });
       this.complete.result = null;
       if (!quiet) {
         toast("Inspiraciones guardadas: las tendremos en cuenta en tus recomendaciones");

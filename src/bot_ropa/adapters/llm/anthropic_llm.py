@@ -20,6 +20,10 @@ log = logging.getLogger(__name__)
 PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
 
 
+# Modelos que admiten la vuelta automática a otro modelo si declinan una petición.
+FALLBACK_MODELS = {"claude-sonnet-5-5", "claude-opus-5-5"}
+
+
 class AnthropicClient:
     name = "anthropic"
 
@@ -29,6 +33,10 @@ class AnthropicClient:
         self._effort = effort
         self._client = client or anthropic.AsyncAnthropic(timeout=90.0, max_retries=2)
 
+    def variant(self, model: str, effort: str = "medium") -> "AnthropicClient":
+        """El mismo cliente con otro modelo (p. ej. uno superior para tareas que piden más)."""
+        return AnthropicClient(model, self._client, effort)
+
     async def complete_json(self, system, user, schema, images=None) -> LLMResult:
         content: list[dict] = []
         for data, media_type in images or []:
@@ -36,13 +44,19 @@ class AnthropicClient:
                 "type": "base64", "media_type": media_type, "data": base64.standard_b64encode(data).decode("ascii")}})
         content.append({"type": "text", "text": user})
         try:
-            response = await self._client.messages.create(
+            params = dict(
                 model=self.model,
                 max_tokens=16000,
                 system=system,
                 messages=[{"role": "user", "content": content}],
                 output_config={"effort": self._effort, "format": {"type": "json_schema", "schema": schema}},
             )
+            if self.model in FALLBACK_MODELS:
+                # Si el modelo declina por sus filtros de seguridad, la API reintenta con otro.
+                response = await self._client.beta.messages.create(
+                    **params, betas=["server-side-fallback-2026-07-01"], fallbacks="default")
+            else:
+                response = await self._client.messages.create(**params)
         except anthropic.AuthenticationError as exc:
             raise LLMUnavailable("La clave de Anthropic no es válida o falta (ANTHROPIC_API_KEY)") from exc
         except anthropic.RateLimitError as exc:
@@ -67,9 +81,10 @@ class AnthropicClient:
         except ValueError as exc:
             raise LLMUnavailable("La IA no ha devuelto un JSON válido") from exc
         usage = response.usage
-        price_in, price_out = PRICES.get(self.model, (0, 0))
+        served = getattr(response, "model", None) or self.model
+        price_in, price_out = PRICES.get(served, PRICES.get(self.model, (0, 0)))
         cost = (usage.input_tokens * price_in + usage.output_tokens * price_out) / 1_000_000
-        return LLMResult(data, self.model, usage.input_tokens, usage.output_tokens, round(cost, 6))
+        return LLMResult(data, served, usage.input_tokens, usage.output_tokens, round(cost, 6))
 
     async def aclose(self):
         await self._client.close()

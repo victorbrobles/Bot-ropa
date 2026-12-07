@@ -218,10 +218,6 @@ def _articles(a) -> dict:
 
 
 # ------------------------------------------------------- Explorar (rediseño)
-class SearchIn(BaseModel):
-    query: str = Field(min_length=3, max_length=300)
-
-
 class CompleteAIIn(BaseModel):
     item_ids: list[str] = Field(min_length=2, max_length=9)
 
@@ -238,18 +234,28 @@ async def ai_summary(body: AIBrandsIn, owner: str = Depends(get_owner), ai=Depen
     }}
 
 
-@router.get("/similar-brands")
-async def similar_brands(owner: str = Depends(get_owner), service: ExploreService = Depends(get_service)):
-    picks, has_reference = service.similar_brands(owner)
-    return {"has_reference": has_reference, "brands": [_pick(p) for p in picks]}
+class BrandExploreIn(BaseModel):
+    query: str | None = Field(None, max_length=300)
+    prices: list[int] = Field(default_factory=list, max_length=3)
+    exclude: list[str] = Field(default_factory=list, max_length=150)
 
 
-@router.post("/ai/brand-search")
-async def ai_brand_search(body: SearchIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
-    try:
-        return _groups(await ai.brand_search(owner, body.query))
-    except InvalidProfile as exc:
-        raise HTTPException(422, str(exc)) from exc
+@router.post("/ai/brand-explore")
+async def ai_brand_explore(body: BrandExploreIn, owner: str = Depends(get_owner), ai=Depends(get_ai)):
+    """Marcas y tiendas online, parecidas a las tuyas o según lo que pidas, en el precio elegido."""
+    from ...domain.brand_explorer import SHOP_KINDS
+    a = await ai.explore_brands(owner, body.query, body.prices, body.exclude)
+
+    def entry(f) -> dict:
+        return {"name": f.name, "why": f.why, "price": f.price, "price_label": PRICE_LABELS.get(f.price, "?"),
+                "styles": [{"id": s, "label": STYLES[s].label} for s in f.styles],
+                "in_catalog": f.catalog is not None, "id": f.catalog.id if f.catalog else None,
+                "url": f.url, "search_url": f.search_url, "similar_to": f.similar_to or None,
+                "sustainable": bool(f.catalog and f.catalog.sustainable),
+                "kind": f.kind, "kind_label": SHOP_KINDS.get(f.kind)}
+
+    return {**_meta(a), "intro": a.payload["intro"], "brands": [entry(f) for f in a.payload["brands"]],
+            "shops": [entry(f) for f in a.payload["shops"]]}
 
 
 @router.post("/ai/complete")

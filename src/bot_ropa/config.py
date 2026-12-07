@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5:14b"
     ollama_vision_model: str | None = None  # para identificar prendas por foto, p. ej. qwen2.5vl:7b
     anthropic_model: str = "claude-haiku-5-5"
+    # Modelo superior para explorar marcas (más exhaustivo y variado). Vacío = el mismo de siempre.
+    anthropic_explore_model: str = "claude-sonnet-5-5"
     ai_daily_limit: int = 40  # recomendaciones con IA por usuario y día
 
 

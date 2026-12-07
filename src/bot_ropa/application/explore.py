@@ -52,10 +52,6 @@ class ExploreService:
     def brands(self, owner: str):
         return discover_brands(self._profiles.get(owner), self._wardrobe.list(owner), limit=60)
 
-    def similar_brands(self, owner: str):
-        from ..domain.explore_insights import similar_brands
-        return similar_brands(self._profiles.get(owner), self._wardrobe.list(owner))
-
     def complete(self, owner: str, pieces: list[dict], style_id: str | None = None,
                  occasion: str | None = None, month: int | None = None):
         profile = self._profiles.get(owner)

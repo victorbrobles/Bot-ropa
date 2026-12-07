@@ -17,9 +17,13 @@ from ..domain.enrichment import (
 )
 from ..domain.explore import GARMENTS, BasePiece, InvalidProfile
 from ..domain.explore_insights import (
-    BRAND_SEARCH_SYSTEM, COMPLETE_SYSTEM, GAPS_SYSTEM, GROUPS, SUMMARY_SCHEMA, SUMMARY_SYSTEM, check_complete,
+    COMPLETE_SYSTEM, GAPS_SYSTEM, GROUPS, SUMMARY_SCHEMA, SUMMARY_SYSTEM, check_complete,
     describe_item, inspirations_context, rule_summary, validate_summary, wardrobe_stats,
 )
+from ..domain.brand_explorer import (
+    BRAND_EXPLORE_SCHEMA, BRAND_EXPLORE_SYSTEM, PRICE_NAMES, explore_catalog, rule_explore, validate_explore,
+)
+from ..domain.style_catalog import PRICE_LABELS
 from ..domain.explore_ai import (
     ARTICLES_SCHEMA, ARTICLES_SYSTEM, BRANDS_SCHEMA, BRANDS_SYSTEM, TRENDS_SCHEMA, TRENDS_SYSTEM, AIArticle,
     BrandGroup, catalog_names, pieces_context, profile_context, rule_articles, rule_brands, to_prompt,
@@ -56,8 +60,9 @@ def stats_for_ai(stats: dict) -> dict:
 class ExploreAIService:
     def __init__(self, llm: LLMClient | None, profiles: ProfileRepository, wardrobe: WardrobeRepository,
                  cache: Cache, quota: AIQuota, clock=time.time, knowledge: KnowledgeSource | None = None,
-                 site_reader: ProductPageReader | None = None):
+                 site_reader: ProductPageReader | None = None, smart_llm: LLMClient | None = None):
         self._llm = llm
+        self._smart = smart_llm or llm
         self._knowledge = knowledge
         self._sites = site_reader
         self._profiles = profiles
@@ -75,18 +80,19 @@ class ExploreAIService:
         return datetime.fromtimestamp(self._clock(), timezone.utc).month
 
     async def _ask(self, owner: str, cache_key: str, max_age: float, refresh: bool,
-                   system: str, prompt: str, schema: dict):
+                   system: str, prompt: str, schema: dict, llm: LLMClient | None = None):
         """Devuelve (datos, origen, modelo, aviso). Datos None => usar reglas."""
         key = f"{cache_key}:{hashlib.sha256(prompt.encode()).hexdigest()[:16]}"
         if not refresh and (hit := self._cache.get(key, max_age)):
             STATS.cache_hits += 1
             return hit["data"], "cache", hit["model"], None
-        if self._llm is None:
+        llm = llm or self._llm
+        if llm is None:
             return None, "reglas", None, None
         if not self._quota.take(owner):
             return None, "reglas", None, "Has usado todas las consultas con IA de hoy: te mostramos recomendaciones por reglas."
         try:
-            answer = await self._llm.complete_json(system, prompt, schema)
+            answer = await llm.complete_json(system, prompt, schema)
         except LLMUnavailable as exc:
             log.warning("IA no disponible: %s", exc)
             STATS.fallback(str(exc))
@@ -165,24 +171,31 @@ class ExploreAIService:
             result, source, model = rule_summary(profile, wardrobe, stats), "reglas", None
         return AIAnswer(source, model, notice, {"stats": stats, "summary": result})
 
-    # ---------------------------------------------------- buscar marcas nuevas
-    async def brand_search(self, owner: str, query: str) -> AIAnswer:
-        query = " ".join((query or "").split())[:300]
-        if len(query) < 3:
-            raise InvalidProfile("Cuéntanos qué tipo de marcas buscas")
+    # ---------------------------------------------------------- explorar marcas
+    async def explore_brands(self, owner: str, query: str | None = None, prices=(), exclude=()) -> AIAnswer:
+        """Marcas y tiendas online: parecidas a las tuyas o según lo que pidas, en el precio que elijas.
+
+        `exclude`: las que ya te hemos enseñado (para «Otras marcas»). Usa el modelo superior."""
+        query = " ".join((query or "").split())[:300] or None
+        prices = sorted({p for p in prices if p in PRICE_LABELS})
+        exclude = list(dict.fromkeys(" ".join(str(x).split())[:40] for x in exclude if str(x).strip()))[:150]
         profile, wardrobe = self._profiles.get(owner), self._wardrobe.list(owner)
-        prompt = to_prompt(peticion=query, perfil=profile_context(profile, wardrobe),
-                           catalogo_de_marcas=catalog_names(profile))
-        data, source, model, notice = await self._ask(owner, f"brandsearch:{owner}", 24 * HOURS, False,
-                                                      BRAND_SEARCH_SYSTEM, prompt, BRANDS_SCHEMA)
-        groups: list[BrandGroup] = validate_brands(data, profile, wardrobe) if data else []
-        if not groups:
+        prompt = to_prompt(
+            peticion=query,
+            precio_buscado=[PRICE_NAMES[p] for p in prices] or "cualquiera (mezcla precios)",
+            ya_recomendadas=exclude, perfil=profile_context(profile, wardrobe),
+            catalogo_de_marcas=explore_catalog(prices),
+        )
+        data, source, model, notice = await self._ask(owner, f"brandx:{owner}", 24 * HOURS, False,
+                                                      BRAND_EXPLORE_SYSTEM, prompt, BRAND_EXPLORE_SCHEMA, self._smart)
+        result = validate_explore(data, profile, wardrobe, prices, exclude) if data else None
+        if not result or not result["brands"]:
             if data is not None:
                 notice = "La IA no ha devuelto marcas válidas. Te mostramos recomendaciones por reglas."
-            elif notice is None and self._llm is None:
+            elif notice is None and query and self._llm is None:
                 notice = "Sin IA no podemos entender tu búsqueda: te enseñamos marcas que encajan con tu estilo."
-            groups, source, model = rule_brands(profile, wardrobe), "reglas", None
-        return AIAnswer(source, model, notice, {"groups": groups})
+            result, source, model = rule_explore(profile, wardrobe, prices, exclude), "reglas", None
+        return AIAnswer(source, model, notice, result)
 
     # --------------------------------------------------------- completar outfit
     async def complete(self, owner: str, item_ids: list[str]) -> AIAnswer:

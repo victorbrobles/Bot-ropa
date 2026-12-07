@@ -89,7 +89,8 @@ def create_app(settings: Settings | None = None, provider=None, geocoder=None,
         app.state.recommend_outfit, wardrobe_repo, profile_repo, llm, quota=quota, feedback=app.state.feedback)
     app.state.explore_ai = ExploreAIService(
         llm, profile_repo, wardrobe_repo, cache or SqliteCache(db), quota,
-        knowledge=knowledge if knowledge is not None else _make_knowledge(), site_reader=product_reader)
+        knowledge=knowledge if knowledge is not None else _make_knowledge(), site_reader=product_reader,
+        smart_llm=_smart_llm(llm, settings))
     app.state.outfits = OutfitsService(
         outfit_repo or SqliteOutfitRepository(db), photo_storage, wardrobe_repo)
     if reverse_geocoder is None:
@@ -150,6 +151,14 @@ def _make_photo_storage(settings: Settings):
 def _make_knowledge():
     from .adapters.knowledge.wikipedia import WikipediaClient
     return WikipediaClient()
+
+
+def _smart_llm(llm, settings: Settings):
+    """Modelo superior para explorar marcas (solo con Anthropic; si no, el mismo)."""
+    model = settings.anthropic_explore_model
+    if llm is not None and model and hasattr(llm, "variant") and getattr(llm, "model", None) != model:
+        return llm.variant(model, "medium")
+    return llm
 
 
 def _make_llm(settings: Settings):

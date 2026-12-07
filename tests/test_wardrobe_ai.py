@@ -117,6 +117,7 @@ class FakeAnthropic:
     def __init__(self, response):
         self.response, self.calls = response, []
         self.messages = NS(create=self._create)
+        self.beta = NS(messages=NS(create=self._create))
 
     async def _create(self, **kwargs):
         self.calls.append(kwargs)
@@ -133,6 +134,18 @@ def test_anthropic_adapter_parses_json_and_estimates_cost():
     call = fake.calls[0]
     assert call["model"] == "claude-haiku-5-5"
     assert call["output_config"]["format"]["schema"] == AI_SCHEMA
+
+
+def test_anthropic_variant_uses_better_model_with_server_fallback():
+    resp = NS(stop_reason="end_turn", model="claude-sonnet-5-5", content=[NS(type="text", text='{"a": 1}')],
+              usage=NS(input_tokens=1000, output_tokens=1000))
+    fake = FakeAnthropic(resp)
+    smart = AnthropicClient(client=fake).variant("claude-sonnet-5-5", "medium")
+    r = asyncio.run(smart.complete_json("s", "u", {}))
+    assert r.model == "claude-sonnet-5-5" and r.cost_usd == pytest.approx(0.012)
+    call = fake.calls[0]
+    assert call["model"] == "claude-sonnet-5-5" and call["fallbacks"] == "default"
+    assert call["output_config"]["effort"] == "medium"
 
 
 def test_anthropic_refusal_falls_back():

@@ -103,8 +103,11 @@ cambian en cuanto añades una prenda, marcas una favorita o eliges una marca o u
   También pesan más en Mi estilo y en lo que te falta.
 - **Tus inspiraciones:** estilos y corrientes, marcas favoritas, referentes, texto libre y preferencias
   (presupuesto, sostenible, segunda mano). Se usan en todas las recomendaciones.
-- **Explorar marcas:** primero, marcas parecidas a las de tu armario y a tus favoritas (por reglas, con el
-  motivo); después, un buscador donde describes lo que buscas y la IA te propone marcas que no conoces.
+- **Explorar marcas:** eliges el precio que buscas (€, €€, €€€ o cualquiera) y la IA te propone unas 12 marcas
+  parecidas a las de tu armario y a tus favoritas, más 6 tiendas online (multimarca como ASOS o Farfetch,
+  segunda mano, outlets…). Con «Otras marcas» te enseña otras distintas sin repetir las ya vistas. También
+  puedes describir lo que buscas con tus palabras. Esta pestaña usa un modelo superior
+  (`ANTHROPIC_EXPLORE_MODEL`, por defecto Claude Sonnet 5.5, ~0,04 $ por consulta), más exhaustivo y variado.
 - **Completar outfit:** eliges prendas de tu armario en al menos dos de las tres partes (arriba, abajo,
   calzado) y la IA te propone prendas genéricas que combinan, empezando por la parte que falta, con marcas y
   enlaces de búsqueda para encontrarlas.
@@ -260,7 +263,7 @@ pytest
 - `GET /api/locations?q=Madrid`: buscador de zonas
 - `POST /api/outfit`: recomendación (ver `adapters/web/schemas.py`)
 - `POST /api/wardrobe/analyze`: analizar una prenda (JSON: `label_text`, `brand_lines`, `photo_colors`, `product_url`, `description`)
-- `GET /api/explore/catalog`, `GET|PUT /api/explore/profile`, `GET /api/explore/similar-brands`, `POST /api/explore/ai/summary|brand-search|complete|gaps`
+- `GET /api/explore/catalog`, `GET|PUT /api/explore/profile`, `POST /api/explore/ai/summary|brand-explore|complete|gaps`
 - `PUT /api/wardrobe/items/{id}/favorite`: marcar o quitar una favorita
 - `GET|POST /api/outfits`, `PUT|DELETE /api/outfits/{id}`, `POST /api/outfits/{id}/worn`, `POST /api/outfits/search`
 - `GET|POST /api/wardrobe/items`, `PUT|DELETE /api/wardrobe/items/{id}`, `GET /api/wardrobe/items/{id}/photos/{n}`
